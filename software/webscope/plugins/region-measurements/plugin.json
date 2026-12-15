@@ -1,0 +1,15 @@
+{
+  "id": "region-measurements",
+  "name": "Region measurements",
+  "version": "0.1.0",
+  "description": "Area, shape and intensity of every labelled object, as a table.",
+  "author": "Webscope examples",
+  "engine": "0.1",
+  "python": {
+    "packages": ["scikit-image"],
+    "sources": ["region_measurements.py"],
+    "module": "region_measurements",
+    "dock": "right"
+  },
+  "permissions": []
+}

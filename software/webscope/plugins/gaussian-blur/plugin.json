@@ -1,0 +1,15 @@
+{
+  "id": "gaussian-blur",
+  "name": "Gaussian blur",
+  "version": "0.1.0",
+  "description": "Smooths an image with a Gaussian filter (scikit-image).",
+  "author": "Webscope examples",
+  "engine": "0.1",
+  "python": {
+    "packages": ["scikit-image"],
+    "sources": ["gaussian_blur.py"],
+    "module": "gaussian_blur",
+    "dock": "right"
+  },
+  "permissions": []
+}

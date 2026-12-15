@@ -1,0 +1,9 @@
+{
+  "name": "Webscope example registry",
+  "plugins": [
+    { "manifest": "gaussian-blur/plugin.json", "name": "Gaussian blur", "summary": "Smoothing and background subtraction (Python)." },
+    { "manifest": "nuclei-segmentation/plugin.json", "name": "Nuclei segmentation", "summary": "Threshold + watershed, returns a labels layer (Python)." },
+    { "manifest": "region-measurements/plugin.json", "name": "Region measurements", "summary": "Per-object measurements as a table (Python)." },
+    { "manifest": "intensity-histogram/plugin.json", "name": "Intensity histogram", "summary": "Live histogram panel that can rearrange the layout (sandboxed JavaScript UI)." }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "nuclei-segmentation",
+  "name": "Nuclei segmentation",
+  "version": "0.1.0",
+  "description": "Otsu threshold plus watershed splitting of touching nuclei.",
+  "author": "Webscope examples",
+  "engine": "0.1",
+  "python": {
+    "packages": ["scikit-image"],
+    "sources": ["nuclei_segmentation.py"],
+    "module": "nuclei_segmentation",
+    "dock": "right"
+  },
+  "permissions": []
+}

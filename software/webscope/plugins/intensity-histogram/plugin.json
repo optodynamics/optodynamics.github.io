@@ -1,0 +1,10 @@
+{
+  "id": "intensity-histogram",
+  "name": "Intensity histogram",
+  "version": "0.1.0",
+  "description": "Histogram of the selected image layer, plus buttons that rearrange the workspace.",
+  "author": "Webscope examples",
+  "engine": "0.1",
+  "ui": { "html": "panel.html", "title": "Intensity histogram", "dock": "bottom" },
+  "permissions": ["layers:read", "layout"]
+}

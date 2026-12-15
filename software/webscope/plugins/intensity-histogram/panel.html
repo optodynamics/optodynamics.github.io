@@ -1,0 +1,86 @@
+<!-- Runs inside a sandboxed iframe with no access to the app's page or storage.
+     It talks to the host only through window.webscope (postMessage underneath),
+     limited to the permissions declared in plugin.json: layers:read and layout. -->
+<style>
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  canvas { width: 100%; height: 120px; display: block; background: #1a0f1f; border-radius: 6px; }
+  .stats { font-size: 12px; color: #bfaec8; font-variant-numeric: tabular-nums; margin-top: 6px; }
+</style>
+<div class="row">
+  <select id="layer" aria-label="Layer"></select>
+  <label><input type="checkbox" id="log" checked> Log scale</label>
+</div>
+<canvas id="hist" width="600" height="120"></canvas>
+<div class="stats" id="stats">–</div>
+<div class="row" style="margin-top:10px">
+  <button id="analysis">Analysis layout</button>
+  <button id="focus">Focus on image</button>
+  <button id="restore">Expand all panels</button>
+</div>
+<script>
+  const sel = document.getElementById('layer');
+  const canvas = document.getElementById('hist');
+  const stats = document.getElementById('stats');
+  const logBox = document.getElementById('log');
+  let current = null;
+
+  async function refreshList() {
+    const layers = (await webscope.layers.list()).filter(l => l.kind === 'image');
+    const selected = await webscope.layers.selected();
+    sel.replaceChildren(...layers.map(l => { const o = new Option(l.name, l.id); return o; }));
+    if (selected && layers.some(l => l.id === selected.id)) sel.value = selected.id;
+    await draw();
+  }
+
+  async function draw() {
+    if (!sel.value) { stats.textContent = 'No image layers'; return; }
+    current = await webscope.layers.get(sel.value);
+    const { data, range, contrast } = current;
+    const bins = 128, counts = new Array(bins).fill(0);
+    const [lo, hi] = range, span = hi - lo || 1;
+    let sum = 0;
+    for (let i = 0; i < data.length; i++) {
+      const v = data[i]; sum += v;
+      counts[Math.min(bins - 1, Math.max(0, Math.floor(((v - lo) / span) * bins)))]++;
+    }
+    const w = canvas.width = canvas.clientWidth * devicePixelRatio;
+    const h = canvas.height = canvas.clientHeight * devicePixelRatio;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, w, h);
+    const f = logBox.checked ? Math.log1p : x => x;
+    const max = Math.max(...counts.map(f)) || 1;
+    ctx.fillStyle = '#8f7aa8';
+    counts.forEach((c, i) => { const bh = (f(c) / max) * (h - 4); ctx.fillRect((i / bins) * w, h - bh, w / bins - 1, bh); });
+    ctx.fillStyle = '#ff8fa3';
+    for (const c of contrast) ctx.fillRect(((c - lo) / span) * w - 1, 0, 2, h);
+    stats.textContent = `min ${lo.toFixed(1)} · max ${hi.toFixed(1)} · mean ${(sum / data.length).toFixed(1)} · ` +
+      `contrast ${contrast[0].toFixed(1)}–${contrast[1].toFixed(1)} (pink lines)`;
+  }
+
+  sel.onchange = draw;
+  logBox.onchange = draw;
+  webscope.on('layers', refreshList);
+
+  // Layout changes go through the host API, so they are validated, saved and restored like the user's own.
+  document.getElementById('analysis').onclick = async () => {
+    const self = 'plugin:intensity-histogram';
+    const { panels } = await webscope.layout.get();
+    for (const p of panels) {
+      if (p.id === self) continue;
+      await webscope.layout.movePanel(p.id, p.id === 'results' ? 'bottom' : p.owner ? 'right' : 'left');
+      await webscope.layout.setCollapsed(p.id, false);
+    }
+    await webscope.layout.setDockSize('bottom', 280);
+    // Moving our own panel to another dock reloads this frame, so it comes last.
+    await webscope.layout.movePanel(self, 'bottom', 0);
+  };
+  document.getElementById('focus').onclick = async () => {
+    const { panels } = await webscope.layout.get();
+    for (const p of panels) if (p.id !== 'plugin:intensity-histogram') await webscope.layout.setCollapsed(p.id, true);
+  };
+  document.getElementById('restore').onclick = async () => {
+    const { panels } = await webscope.layout.get();
+    for (const p of panels) await webscope.layout.setCollapsed(p.id, false);
+  };
+  refreshList();
+</script>

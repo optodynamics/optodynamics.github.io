@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Webscope – browser microscopy viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@300;500&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <header id="toolbar">
+    <h1>Webscope</h1>
+    <label class="btn" for="file-input">Open image…</label>
+    <input id="file-input" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg" multiple hidden>
+    <button id="btn-sample" class="btn">Sample data</button>
+    <button id="btn-fit" class="btn">Fit view</button>
+    <span class="spacer"></span>
+    <button id="btn-export" class="btn">Export workspace</button>
+    <label class="btn" for="import-input">Import workspace</label>
+    <input id="import-input" type="file" accept=".json" hidden>
+    <button id="btn-reset" class="btn danger">Reset</button>
+  </header>
+
+  <main id="main">
+    <aside id="dock-left" class="dock" data-dock="left"></aside>
+    <div class="splitter v" data-split="left"></div>
+    <section id="viewer">
+      <canvas id="canvas"></canvas>
+      <div id="drop-hint">Drop TIFF, PNG or JPEG files here</div>
+    </section>
+    <div class="splitter h" data-split="bottom"></div>
+    <aside id="dock-bottom" class="dock" data-dock="bottom"></aside>
+    <div class="splitter v" data-split="right"></div>
+    <aside id="dock-right" class="dock" data-dock="right"></aside>
+  </main>
+
+  <footer id="statusbar">
+    <span id="st-cursor">–</span>
+    <span id="st-python">Python: not loaded</span>
+    <span id="st-msg"></span>
+  </footer>
+</div>
+
+<dialog id="consent">
+  <form method="dialog">
+    <h2>Install plugin?</h2>
+    <div id="consent-body"></div>
+    <p class="warn">Plugins run code in your browser. Install only from sources you trust.</p>
+    <menu>
+      <button value="cancel" class="btn">Cancel</button>
+      <button value="ok" class="btn primary" id="consent-ok">Install</button>
+    </menu>
+  </form>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
