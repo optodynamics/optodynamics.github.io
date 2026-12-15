@@ -270,8 +270,10 @@ export class Renderer {
     } else { this.view.x += dx; this.view.y += dy; }
     this.request();
   }
+  // Grab-and-turn: the side facing you follows the pointer. Dragging right moves the camera left (az decreases);
+  // dragging down raises the camera (el increases), which turns the front downward.
   orbit(dx, dy) {
-    this.cam.az += dx * 0.006;
+    this.cam.az -= dx * 0.006;
     this.cam.el = Math.max(-1.55, Math.min(1.55, this.cam.el + dy * 0.006));
     this.request();
   }

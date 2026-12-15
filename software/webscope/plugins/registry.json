@@ -2,6 +2,12 @@
   "name": "Webscope example registry",
   "plugins": [
     {
+      "manifest": "brighteyes-mcs/plugin.json",
+      "name": "BrightEyes-MCS files",
+      "version": "0.1.0",
+      "summary": "Open ISM .h5 files from BrightEyes-MCS; slice or project any axes in 2D or 3D (Python + panel)."
+    },
+    {
       "manifest": "gaussian-blur/plugin.json",
       "name": "Gaussian blur",
       "summary": "Smoothing and background subtraction, 2D or 3D (Python).",

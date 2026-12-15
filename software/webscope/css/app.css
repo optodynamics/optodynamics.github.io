@@ -42,6 +42,8 @@ h1, h2, h3 { font-family: "Inter Tight", Inter, sans-serif; font-weight: 500; ma
   grid-template-areas: "left ls view rs right" "left ls bs rs right" "left ls bottom rs right"; }
 #dock-left { grid-area: left; } #dock-right { grid-area: right; } #dock-bottom { grid-area: bottom; }
 #viewer { grid-area: view; position: relative; background: #000; overflow: hidden; }
+#viewer:focus { outline: none; }
+#viewer:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .splitter[data-split=left] { grid-area: ls; } .splitter[data-split=right] { grid-area: rs; } .splitter[data-split=bottom] { grid-area: bs; }
 .splitter { background: var(--line); touch-action: none; }
 .splitter.v { cursor: col-resize; } .splitter.h { cursor: row-resize; }

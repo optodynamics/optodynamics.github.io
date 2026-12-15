@@ -23,7 +23,7 @@ import typing
 
 import numpy as np
 
-__all__ = ["command", "Image", "Labels", "Table"]
+__all__ = ["command", "Image", "Labels", "Table", "File"]
 
 _REGISTRY: dict[str, dict] = {}
 _current_plugin: str | None = None
@@ -33,11 +33,14 @@ class Image:
     """An image layer. ``data`` is a float32 numpy array of shape (y, x) or (z, y, x)."""
     kind = "image"
 
-    def __init__(self, data, name: str | None = None, colormap: str | None = None, contrast=None, scale=None):
+    def __init__(self, data, name: str | None = None, colormap: str | None = None, contrast=None, scale=None,
+                 key: str | None = None):
         self.data = np.asarray(data)
         self.name = name
         self.colormap = colormap
         self.contrast = contrast
+        # With a key, running the command again updates the same layer in place instead of adding a new one.
+        self.key = key
         # Physical size of one voxel along each axis, same order as data.shape (for example z, y, x in micrometers).
         self.scale = tuple(scale) if scale is not None else (1.0,) * self.data.ndim
 
@@ -70,6 +73,24 @@ class Table:
         self.name = name
 
 
+class File:
+    """A file the user picked in the browser. ``path`` is readable with ordinary Python file APIs (and h5py).
+
+    In the browser the file is mounted read-only and read lazily, so large files are not copied into memory.
+    """
+
+    def __init__(self, path: str, name: str | None = None, size: int | None = None):
+        self.path = path
+        self.name = name or path.rsplit("/", 1)[-1]
+        self.size = size
+
+    def __fspath__(self):
+        return self.path
+
+    def __repr__(self):
+        return f"File({self.name!r}, {self.size} bytes)"
+
+
 # --------------------------------------------------------------------------- registration
 
 def _param_spec(p: inspect.Parameter, hint) -> dict:
@@ -80,7 +101,11 @@ def _param_spec(p: inspect.Parameter, hint) -> dict:
         for e in extras:
             if isinstance(e, dict):
                 meta.update(e)
-    if hint is Labels:
+    if hint is File:
+        spec["type"] = "file"
+    elif hint is dict or typing.get_origin(hint) is dict:
+        spec["type"] = "json"
+    elif hint is Labels:
         spec["type"] = "labels"
     elif hint is Image:
         spec["type"] = "image"
@@ -101,8 +126,11 @@ def _param_spec(p: inspect.Parameter, hint) -> dict:
     return spec
 
 
-def command(title: str | None = None, description: str | None = None):
-    """Register a function as a command with an auto-generated form."""
+def command(title: str | None = None, description: str | None = None, hidden: bool = False):
+    """Register a function as a command with an auto-generated form.
+
+    ``hidden=True`` registers it without a form, for commands that a plugin's own UI panel calls.
+    """
     def decorate(fn):
         plugin = _current_plugin or "local"
         cid = f"{plugin}.{fn.__name__}"
@@ -117,6 +145,7 @@ def command(title: str | None = None, description: str | None = None):
                 "title": title or fn.__name__.replace("_", " ").capitalize(),
                 "description": doc.split("\n\n")[0].replace("\n", " "),
                 "params": params,
+                "hidden": bool(hidden),
             },
         }
         return fn
@@ -150,6 +179,19 @@ def unload_plugin(plugin_id: str) -> None:
 
 # --------------------------------------------------------------------------- execution
 
+def _jsonable(v):
+    """Recursively convert numpy and other values to JSON-safe Python objects."""
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x) for x in v]
+    if isinstance(v, np.ndarray):
+        return _jsonable(v.tolist()) if v.size <= 4096 else f"<array {v.shape} {v.dtype}>"
+    if isinstance(v, bytes):
+        return v.decode("utf-8", "replace")
+    return _clean(v)
+
+
 def _clean(v):
     if isinstance(v, (np.integer,)):
         return int(v)
@@ -169,6 +211,8 @@ def _pack_one(result, cid):
         return {"kind": "none"}, None
     if isinstance(result, str):
         return {"kind": "message", "text": result}, None
+    if isinstance(result, dict):
+        return {"kind": "data", "value": _jsonable(result)}, None
     if isinstance(result, Table):
         return {"kind": "table", "name": result.name or cid, "columns": [str(c) for c in result.columns],
                 "rows": [[_clean(v) for v in r] for r in result.rows]}, None
@@ -183,15 +227,18 @@ def _pack_one(result, cid):
         else:
             arr = np.ascontiguousarray(arr, dtype=np.float32)
         meta = {"kind": result.kind, "name": result.name or cid.split(".")[-1], "shape": list(arr.shape)}
+        if result.key:
+            meta["key"] = str(result.key)
         if result.colormap:
             meta["colormap"] = result.colormap
         if result.contrast is not None:
             meta["contrast"] = [float(result.contrast[0]), float(result.contrast[1])]
-        if result.scale is not None and len(result.scale) == arr.ndim and any(float(v) != 1.0 for v in result.scale):
+        # Keyed layers always carry their scale, since an in-place update may change what the axes mean.
+        if result.scale is not None and len(result.scale) == arr.ndim and (result.key or any(float(v) != 1.0 for v in result.scale)):
             sc = [float(v) for v in result.scale]
             meta["scale"] = sc if arr.ndim == 3 else [1.0] + sc
         return meta, arr
-    raise TypeError(f"{cid} returned {type(result).__name__}; return Image, Labels, Table, str, a numpy array or a tuple of these")
+    raise TypeError(f"{cid} returned {type(result).__name__}; return Image, Labels, Table, str, dict, a numpy array or a tuple of these")
 
 
 def _pack(result, cid):
@@ -211,7 +258,7 @@ def call(cid: str, params: dict):
     return _pack(_REGISTRY[cid]["fn"](**params), cid)
 
 
-def run(cid: str, params_json: str, layer_args):
+def run(cid: str, params_json: str, layer_args, file_args=()):
     """Entry point from JavaScript. ``layer_args`` holds [param, kind, name, shape, typed array, scale] items;
     shape is [height, width] for 2D layers and [depth, height, width] for 3D layers; scale is [z, y, x]."""
     params = json.loads(params_json)
@@ -222,6 +269,8 @@ def run(cid: str, params_json: str, layer_args):
         arr = np.frombuffer(raw, dtype=dtype).reshape(shape)
         scale = tuple(float(v) for v in item[5])[-arr.ndim:] if len(item) > 5 else None
         params[pname] = (Labels if kind == "labels" else Image)(arr, name=name, scale=scale)
+    for item in file_args:  # [param, mounted path, name, size]
+        params[item[0]] = File(str(item[1]), str(item[2]), int(item[3]))
     try:
         return call(cid, params)
     except Exception as exc:

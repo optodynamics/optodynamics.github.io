@@ -53,6 +53,29 @@ Switch with the **2D / 3D** buttons. In 3D:
 
 In 2D, the z slider (or the arrow keys) steps through the slices.
 
+## BrightEyes-MCS plugin
+
+`plugins/brighteyes-mcs` opens the HDF5 files that BrightEyes-MCS writes for image scanning microscopy. Install it from the registry, then pick an `.h5` file in its panel. The file is mounted in the Python worker and read in place, so only the parts you look at are read; multi-GB files are not copied into memory.
+
+**Choosing what to show.** Each axis of the chosen dataset gets a role:
+
+- **Rows** and **Columns** (plus **Depth** for a 3D volume): the axes that are displayed.
+- **Slider:** pick one index along that axis.
+- **Sum**, **Max** or **Mean:** project over that axis.
+
+The view is one layer that updates in place as you move sliders. **Keep as new layer** copies the current view. **SPAD fingerprint** shows the total counts per detector element on its grid (5×5 for 25 channels), with the peak position, for checking alignment.
+
+**Defaults:**
+
+- The main `data` dataset is read as `repetition, z, y, x, time, channel`. You can rename axes in the panel.
+- y × x is displayed, z is a slider, and repetitions, time bins and channels are summed.
+- Pixel sizes come from metadata such as `range_x / nx` where present, and can be edited.
+- All file attributes are listed under *File metadata*.
+
+**Speed.** A projection over the reduced axes is computed once and cached, so moving the other sliders afterwards is instant. Very large projections are read in blocks to keep memory bounded.
+
+**Assumptions to check against real files:** the axis order and the metadata names (`range_x`, `time_resolution`, …) come from memory of the BrightEyes-MCS/brighteyes-ism conventions, not from the current documentation. `tests/make_test_brighteyes.py` writes a synthetic file in the assumed layout, and `tests/test_brighteyes.py` checks every view against plain numpy.
+
 ## How the code is organised
 
 | File | Role |
@@ -99,7 +122,7 @@ def edges(image: Image,
     return Image(getattr(filters, method)(img), name=f"{image.name} edges")
 ```
 
-How parameter types become form fields:
+How parameter types become form fields (types marked † are for plugins with their own panel and also work in forms):
 
 | Parameter type | Form field |
 |---|---|
@@ -108,6 +131,8 @@ How parameter types become form fields:
 | `bool` | Checkbox |
 | `Literal[...]` | Drop-down list |
 | `str` | Text field |
+| `File` † | File picker. In the browser the file is mounted read-only and read lazily; `file.path` works with `open()` and h5py |
+| `dict` † | A JSON object (a plugin's own panel passes it directly) |
 
 A command can return:
 
@@ -116,9 +141,12 @@ A command can return:
 | `Image` / `Labels` | A new layer |
 | `Table` | A table in the Results panel, with Copy CSV |
 | `str` | A log message |
+| `dict` | Returned to the caller as data, e.g. a plugin panel (not shown) |
 | A tuple of these | Several results |
 
 **3D data:** `image.data` has shape `(y, x)` or `(z, y, x)`. `image.scale` gives the physical voxel size in the same axis order, and `image.sigma(s)` turns an x/y sigma into per-axis sigmas for anisotropic stacks. Results can be 2D or 3D. A result on the same grid as an input inherits that input's scale, or you can set `scale=` yourself.
+
+`@command(hidden=True)` registers a command without a form, for plugins whose own panel calls it with `webscope.commands.run(...)`. A plugin may always run its own commands; running other plugins' commands needs the `commands` permission. `Image(..., key="view")` makes repeated runs update the same layer in place instead of adding new ones, which is how slider-driven views work.
 
 `tests/test_plugins.py` runs every example plugin on a 2D image and an anisotropic 3D stack in desktop Python, without a browser.
 

@@ -193,13 +193,20 @@ async function doInstall(url) {
 // ------------------------------------------------------------------ layer persistence
 // Metadata is saved on every change; pixel data only when a layer is added.
 let metaTimer = null;
+const savedVersion = new Map();
+const dataTimers = new Map();
 function saveLayerMeta() {
   clearTimeout(metaTimer);
   metaTimer = setTimeout(() => store.set('layer-meta', L.snapshot().map(({ data, _count, ...m }) => m)), 300);
 }
 L.bus.addEventListener('change', ({ detail: { reason, layer } }) => {
   // Remote OME-Zarr layers are re-read from their URL on restore, so their voxels are not copied into the browser.
-  if (reason === 'add' && !layer.source?.url) store.set('layer-data:' + layer.id, layer.data);
+  if (reason === 'add' && !layer.source?.url) { store.set('layer-data:' + layer.id, layer.data); savedVersion.set(layer.id, layer.version); }
+  // A plugin replaced a layer's data in place (for example a slider-driven view): save it once things settle.
+  if (reason === 'update' && layer && !layer.source?.url && savedVersion.get(layer.id) !== layer.version) {
+    clearTimeout(dataTimers.get(layer.id));
+    dataTimers.set(layer.id, setTimeout(() => { store.set('layer-data:' + layer.id, layer.data); savedVersion.set(layer.id, layer.version); }, 1500));
+  }
   if (reason === 'remove') store.del('layer-data:' + layer.id);
   saveLayerMeta();
 });
@@ -327,6 +334,7 @@ function setMode(mode, save = true) {
 
 // ------------------------------------------------------------------ boot
 let renderer, zarrUI;
+const seenVersion = new Map();
 async function boot() {
   store.requestPersistence();
   await layout.initLayout();
@@ -344,7 +352,11 @@ async function boot() {
   L.bus.addEventListener('change', ({ detail: { reason, layer } }) => {
     if (reason === 'remove' && layer) renderer?.forget(layer.id);
     renderer?.request();
-    if (reason !== 'update') { renderLayerList(); renderProps(); updateDims(); }
+    // New data in an existing layer can change its name, size and value range: refresh those views too.
+    const dataChanged = reason === 'update' && layer && seenVersion.get(layer.id) !== layer.version;
+    if (layer) seenVersion.set(layer.id, layer.version);
+    if (reason !== 'update' || dataChanged) { renderLayerList(); updateDims(); }
+    if (reason !== 'update' || (dataChanged && L.selected() === layer)) renderProps();
   });
   if (renderer) initViewer(renderer);
 

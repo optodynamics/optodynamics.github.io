@@ -43,10 +43,25 @@ async function install({ pluginId, packages = [], files = {}, module }) {
   return JSON.parse(specs);
 }
 
-function run({ command, params, layerArgs }) {
+// Files picked in the page are mounted read-only with WORKERFS: Python sees a normal path, and reads
+// fetch only the bytes they need from the File, so multi-GB files are never copied into memory.
+const mounted = new Map(); // file identity -> path
+function mountFile(file) {
+  const id = `${file.name}|${file.size}|${file.lastModified}`;
+  if (mounted.has(id)) return mounted.get(id);
+  const dir = `/mnt/f${mounted.size}`;
+  py.FS.mkdirTree(dir);
+  py.FS.mount(py.FS.filesystems.WORKERFS, { files: [file] }, dir);
+  const path = `${dir}/${file.name}`;
+  mounted.set(id, path);
+  return path;
+}
+
+function run({ command, params, layerArgs, fileArgs = [] }) {
   status(`running ${command}…`);
   const t0 = performance.now();
-  const out = sdk.run(command, JSON.stringify(params), layerArgs);
+  const files = fileArgs.map(([name, file]) => [name, mountFile(file), file.name, file.size]);
+  const out = sdk.run(command, JSON.stringify(params), layerArgs, files);
   try {
     const metas = JSON.parse(out.get(0));
     const arrays = out.get(1);

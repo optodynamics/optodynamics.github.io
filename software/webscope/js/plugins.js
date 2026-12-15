@@ -150,11 +150,12 @@ async function activatePython(record) {
   try {
     const specs = await py('install', { pluginId: m.id, packages: m.python.packages || [], files: record.files, module: m.python.module });
     panel.body.replaceChildren();
-    if (!specs.length) panel.body.innerHTML = '<p class="muted">This plugin registered no commands.</p>';
-    for (const spec of specs) {
-      commands.set(spec.id, { spec, pluginId: m.id });
-      panel.body.append(await buildForm(spec, m.id));
-    }
+    for (const spec of specs) commands.set(spec.id, { spec, pluginId: m.id });
+    const visible = specs.filter(s => !s.hidden);
+    // A plugin whose commands are all driven by its own UI panel needs no form panel.
+    if (!visible.length && m.ui) { layout.removePanel(`plugin:${m.id}`, false); return; }
+    if (!visible.length) panel.body.innerHTML = '<p class="muted">This plugin registered no commands.</p>';
+    for (const spec of visible) panel.body.append(await buildForm(spec, m.id));
   } catch (err) {
     panel.body.innerHTML = `<p class="log"><span class="err">${esc(err.message)}</span></p>`;
     throw err;
@@ -205,6 +206,16 @@ async function buildForm(spec, pluginId) {
       input.innerHTML = p.choices.map(c => `<option>${esc(c)}</option>`).join('');
       if (init != null) input.value = init;
       getters[p.name] = () => input.value;
+    } else if (p.type === 'file') {
+      input = document.createElement('input');
+      input.type = 'file';
+      if (p.accept) input.accept = p.accept;
+      getters[p.name] = () => input.files[0];
+    } else if (p.type === 'json') {
+      input = document.createElement('input');
+      input.type = 'text';
+      input.value = JSON.stringify(init ?? {});
+      getters[p.name] = () => JSON.parse(input.value || '{}');
     } else if (p.type === 'int' || p.type === 'float') {
       input = document.createElement('input');
       const ranged = p.min != null && p.max != null;
@@ -252,7 +263,7 @@ async function buildForm(spec, pluginId) {
   wrap.addEventListener('submit', async e => {
     e.preventDefault();
     const params = Object.fromEntries(Object.entries(getters).map(([k, g]) => [k, g()]));
-    rememberForm(spec.id, Object.fromEntries(Object.entries(params).filter(([, v]) => typeof v !== 'object')));
+    rememberForm(spec.id, Object.fromEntries(Object.entries(params).filter(([, v]) => typeof v !== 'object' && !(v instanceof Blob))));
     btn.disabled = true;
     btn.textContent = 'Running…';
     try { await runCommand(spec.id, params, pluginId); }
@@ -262,12 +273,13 @@ async function buildForm(spec, pluginId) {
   return wrap;
 }
 
-// params: plain values, or { layer: id } for layer parameters.
-export async function runCommand(cid, params, ownerId) {
+// params: plain values, { layer: id } for layer parameters, File objects for file parameters.
+export async function runCommand(cid, params, ownerId, { quiet = false } = {}) {
   const cmd = commands.get(cid);
   if (!cmd) throw new Error(`Unknown command ${cid}`);
   const plain = {};
   const layerArgs = [];
+  const fileArgs = [];
   const inputs = [];
   for (const p of cmd.spec.params) {
     const v = params[p.name];
@@ -276,19 +288,35 @@ export async function runCommand(cid, params, ownerId) {
       if (!layer) throw new Error(`Choose a ${p.type} layer for "${p.label}"`);
       layerArgs.push([p.name, layer.kind, layer.name, layer.depth > 1 ? [layer.depth, layer.height, layer.width] : [layer.height, layer.width], layer.data.slice(), layer.scale]);
       inputs.push(layer);
+    } else if (p.type === 'file') {
+      if (!(v instanceof Blob)) throw new Error(`Choose a file for "${p.label}"`);
+      fileArgs.push([p.name, v]);
     } else if (v !== undefined) plain[p.name] = v;
   }
   const t0 = performance.now();
-  const results = await py('run', { command: cid, params: plain, layerArgs });
+  const results = await py('run', { command: cid, params: plain, layerArgs, fileArgs });
   const secs = ((performance.now() - t0) / 1000).toFixed(2);
   for (const r of results) {
     if (r.kind === 'image' || r.kind === 'labels') {
       const [depth, height, width] = r.shape.length === 3 ? r.shape : [1, ...r.shape];
       // A result on the same voxel grid as an input inherits that input's physical scale.
       const twin = inputs.find(l => l.width === width && l.height === height && l.depth === depth);
-      L.addLayer({ name: r.name, kind: r.kind, width, height, depth, data: r.data, scale: r.scale || twin?.scale,
-        colormap: r.colormap, contrast: r.contrast, owner: ownerId || cmd.pluginId });
-      onResult({ kind: 'message', text: `${cmd.spec.title}: added layer "${r.name}" (${secs} s)` });
+      const owner = ownerId || cmd.pluginId;
+      const key = r.key ? `${cmd.pluginId}:${r.key}` : null;
+      const existing = key && L.layers.find(l => l.key === key && l.kind === r.kind);
+      if (existing) {
+        // Keyed results replace the data of the same layer, so a slider can drive one live view.
+        const patch = { name: r.name, width, height, depth, data: r.data, scale: r.scale || twin?.scale || existing.scale };
+        if (r.contrast) patch.contrast = r.contrast;
+        if (r.colormap) patch.colormap = r.colormap;
+        L.updateLayer(existing.id, patch);
+        r.layerId = existing.id;
+      } else {
+        const l = L.addLayer({ name: r.name, kind: r.kind, width, height, depth, data: r.data, scale: r.scale || twin?.scale,
+          colormap: r.colormap, contrast: r.contrast, owner, key });
+        r.layerId = l.id;
+        if (!quiet) onResult({ kind: 'message', text: `${cmd.spec.title}: added layer "${r.name}" (${secs} s)` });
+      }
     } else if (r.kind === 'table') onResult({ ...r, text: `${cmd.spec.title}: ${r.rows.length} rows (${secs} s)` });
     else if (r.kind === 'message') onResult({ kind: 'message', text: `${cmd.spec.title}: ${r.text}` });
   }
@@ -317,7 +345,7 @@ const BRIDGE = `(() => {
   new ResizeObserver(() => parent.postMessage({ __ws: 'resize', h: document.documentElement.scrollHeight }, '*')).observe(document.documentElement);
 })();`;
 
-const FRAME_STYLE = `html{color-scheme:dark;background:#241729}body{margin:0;font:13px/1.45 Inter,system-ui,sans-serif;color:#f6eff8;background:transparent}
+const FRAME_STYLE = `*{box-sizing:border-box}html{color-scheme:dark;background:#241729}body{margin:0;font:13px/1.45 Inter,system-ui,sans-serif;color:#f6eff8;background:transparent}
 button,select{font:inherit;color:inherit;background:#2e1f34;border:1px solid #3d2b44;border-radius:8px;padding:5px 10px;min-height:32px;cursor:pointer}
 button:hover{border-color:#8f7aa8}input{accent-color:#ff8fa3}`;
 
@@ -351,8 +379,17 @@ async function handleCall(record, method, args) {
     case 'layout.movePanel': need(record, 'layout'); layout.movePanel(args[0], args[1], args[2]); return true;
     case 'layout.setDockSize': need(record, 'layout'); layout.setDockSize(args[0], args[1]); return true;
     case 'layout.setCollapsed': need(record, 'layout'); layout.setCollapsed(args[0], args[1]); return true;
-    case 'commands.list': need(record, 'commands'); return [...commands.values()].map(c => c.spec);
-    case 'commands.run': need(record, 'commands'); return runCommand(args[0], args[1] || {}, record.manifest.id);
+    // A plugin may always list and run its own commands; other plugins' commands need the "commands" permission.
+    case 'commands.list': {
+      const all = [...commands.values()];
+      const mine = all.filter(c => c.pluginId === record.manifest.id);
+      return ((record.manifest.permissions || []).includes('commands') ? all : mine).map(c => c.spec);
+    }
+    case 'commands.run': {
+      const c = commands.get(args[0]);
+      if (!c || c.pluginId !== record.manifest.id) need(record, 'commands');
+      return runCommand(args[0], args[1] || {}, record.manifest.id, { quiet: true });
+    }
     case 'status': document.getElementById('st-msg').textContent = `${record.manifest.name}: ${String(args[0]).slice(0, 120)}`; return true;
     default: throw new Error(`Unknown method ${method}`);
   }

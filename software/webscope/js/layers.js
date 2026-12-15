@@ -52,6 +52,7 @@ export function addLayer(spec) {
     blending: spec.blending || (kind === 'labels' ? 'translucent' : 'additive'),
     contrast: spec.contrast || (kind === 'image' ? autoContrast(data) : range),
     owner: spec.owner || null,
+    key: spec.key || null, // plugin-assigned key: results with the same key update this layer in place
     version: 1,
   };
   layers.push(layer);
@@ -67,7 +68,12 @@ export function select(id) { selectedId = id; emit('select', getLayer(id)); }
 export function updateLayer(id, patch) {
   const l = getLayer(id);
   if (!l) return;
-  if (patch.data) { l.version++; l.range = dataRange(patch.data); }
+  if (patch.data) {
+    l.version++;
+    l.range = dataRange(patch.data);
+    // Keep the user's contrast while it still overlaps the new data; otherwise re-estimate it.
+    if (!patch.contrast && l.kind === 'image' && (l.contrast[0] >= l.range[1] || l.contrast[1] <= l.range[0])) patch.contrast = autoContrast(patch.data);
+  }
   Object.assign(l, patch);
   emit('update', l);
 }
