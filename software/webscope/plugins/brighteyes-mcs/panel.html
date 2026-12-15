@@ -1,0 +1,247 @@
+<!-- BrightEyes-MCS viewer panel. Runs in a sandboxed frame; the HDF5 reading happens in the plugin's Python
+     commands (brighteyes_mcs.py), which this panel calls through webscope.commands.run. -->
+<style>
+  .stack { display: grid; gap: 10px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .muted { color: #bfaec8; font-size: 12px; }
+  .err { color: #ff6b6b; font-size: 12px; }
+  label.file { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 10px; border-radius: 8px;
+    background: #ff8fa3; color: #2a0d16; font-weight: 600; cursor: pointer; }
+  select, input[type=number], input[type=text] { background: #2e1f34; border: 1px solid #3d2b44; border-radius: 6px;
+    color: inherit; font: inherit; padding: 4px 6px; min-height: 30px; }
+  .seg { display: inline-flex; } .seg button { border-radius: 0; } .seg button:first-child { border-radius: 8px 0 0 8px; }
+  .seg button:last-child { border-radius: 0 8px 8px 0; margin-left: -1px; }
+  .seg button[aria-pressed=true] { background: #ff8fa3; color: #2a0d16; border-color: #ff8fa3; font-weight: 600; }
+  .axis { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.2fr); gap: 4px 6px; align-items: center;
+    border-top: 1px solid #3d2b44; padding-top: 8px; }
+  .axis input.name, .axis select, #dataset { width: 100%; min-width: 0; max-width: 100%; }
+  body { overflow-x: hidden; }
+  .axis .size { font-size: 12px; color: #bfaec8; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .axis .slide { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
+  .axis .slide input { flex: 1; accent-color: #ff8fa3; }
+  .axis .slide output { min-width: 6ch; text-align: right; font-variant-numeric: tabular-nums; }
+  .axis .step { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; color: #bfaec8; }
+  .axis .step .from { flex-basis: 100%; font-size: 11px; overflow-wrap: anywhere; }
+  .axis .step input { width: 7em; }
+  .fp { display: grid; gap: 2px; width: 150px; }
+  .fp div { aspect-ratio: 1; border-radius: 2px; }
+  details table { border-collapse: collapse; font-size: 11px; width: 100%; }
+  details td { padding: 2px 4px; border-bottom: 1px solid #3d2b44; vertical-align: top; overflow-wrap: anywhere; }
+  details td:first-child { color: #bfaec8; width: 45%; }
+</style>
+
+<div class="stack">
+  <div class="row">
+    <label class="file" for="file">Open BrightEyes-MCS .h5…</label>
+    <input type="file" id="file" accept=".h5,.hdf5,.hdf" hidden>
+    <span id="fname" class="muted">No file open. Large files are read in place, not copied.</span>
+  </div>
+  <div id="main" hidden class="stack">
+    <div class="row">
+      <select id="dataset" aria-label="Dataset"></select>
+      <span class="seg" role="group" aria-label="Section type">
+        <button id="m2" aria-pressed="true">2D section</button><button id="m3" aria-pressed="false">3D volume</button>
+      </span>
+    </div>
+    <div id="axes" class="stack"></div>
+    <div class="row">
+      <label><input type="checkbox" id="auto" checked> Auto contrast</label>
+      <select id="cmap" aria-label="Colormap">
+        <option value="">Keep colormap</option><option>gray</option><option>viridis</option><option>green</option>
+        <option>magenta</option><option>cyan</option><option>red</option><option>blue</option>
+      </select>
+    </div>
+    <div class="row">
+      <button id="keep">Keep as new layer</button>
+      <button id="fpbtn">SPAD fingerprint</button>
+    </div>
+    <div id="status" class="muted" role="status"></div>
+    <div id="fp" hidden></div>
+    <details>
+      <summary class="muted">File metadata</summary>
+      <input type="text" id="mfilter" placeholder="Filter, e.g. range" aria-label="Filter metadata" style="width:100%;margin:6px 0">
+      <table id="meta"></table>
+    </details>
+  </div>
+</div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const ROLES = [['rows', 'Rows'], ['cols', 'Columns'], ['depth', 'Depth (3D)'], ['index', 'Slider'], ['sum', 'Sum'], ['max', 'Max'], ['mean', 'Mean']];
+  let file = null, info = null, ds = null, mode = '2d';
+  let axes = []; // [{ name, size, role, index, step, unit }]
+
+  const setStatus = (text, error = false) => { $('status').textContent = text; $('status').className = error ? 'err' : 'muted'; };
+  const fmtBytes = b => (b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(1) + ' MB');
+
+  $('file').onchange = async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    file = f;
+    $('fname').textContent = `${f.name} · ${fmtBytes(f.size)}`;
+    setStatus('Reading file structure… (the first time also loads Python and h5py)');
+    try {
+      const [res] = await webscope.commands.run('brighteyes-mcs.describe', { file });
+      info = res.value;
+      if (!info.datasets.length) throw new Error('No numeric datasets with 2 or more dimensions in this file');
+      $('dataset').replaceChildren(...info.datasets.map((d, i) =>
+        new Option(`${d.path}  [${d.shape.join('×')}] ${d.dtype}, ${d.megabytes} MB`, i)));
+      renderMeta();
+      selectDataset(0);
+      $('main').hidden = false;
+    } catch (err) { setStatus(err.message, true); }
+  };
+
+  function defaultRole(name, size, used) {
+    const n = name.toLowerCase();
+    if (n === 'y' && !used.rows) return 'rows';
+    if (n === 'x' && !used.cols) return 'cols';
+    if (['repetition', 'rep', 'r', 'time', 't', 'channel', 'ch', 'c'].includes(n)) return 'sum';
+    return 'index';
+  }
+
+  function selectDataset(i) {
+    ds = info.datasets[i];
+    const used = {};
+    axes = ds.shape.map((size, a) => {
+      const name = ds.axes[a];
+      const role = defaultRole(name, size, used);
+      used[role] = true;
+      const cal = ds.calibration[name] || {};
+      return { name, size, role, index: Math.floor(size / 2), step: cal.step || 1, unit: cal.unit || '', from: cal.from || '' };
+    });
+    // Datasets without x/y names: show the last two axes.
+    if (!axes.some(a => a.role === 'rows')) axes[axes.length - 2].role = 'rows';
+    if (!axes.some(a => a.role === 'cols')) axes[axes.length - 1].role = 'cols';
+    setMode('2d', false);
+    renderAxes();
+    update();
+  }
+
+  function setMode(m, run = true) {
+    mode = m;
+    $('m2').setAttribute('aria-pressed', m === '2d');
+    $('m3').setAttribute('aria-pressed', m === '3d');
+    if (m === '2d') axes.forEach(a => { if (a.role === 'depth') a.role = 'index'; });
+    else if (!axes.some(a => a.role === 'depth')) {
+      const z = axes.find(a => a.name.toLowerCase() === 'z' && a.size > 1) || axes.find(a => a.role === 'index' && a.size > 1);
+      if (z) z.role = 'depth';
+    }
+    if (run) { renderAxes(); update(); }
+  }
+  $('m2').onclick = () => setMode('2d');
+  $('m3').onclick = () => setMode('3d');
+
+  function setRole(i, role) {
+    // Rows, columns and depth are each held by exactly one axis: the previous holder becomes a slider.
+    if (['rows', 'cols', 'depth'].includes(role)) axes.forEach((a, j) => { if (j !== i && a.role === role) a.role = 'index'; });
+    axes[i].role = role;
+    if (role === 'depth' && mode === '2d') setMode('3d', false);
+    renderAxes();
+    update();
+  }
+
+  function renderAxes() {
+    $('axes').replaceChildren(...axes.map((a, i) => {
+      const div = document.createElement('div');
+      div.className = 'axis';
+      const name = Object.assign(document.createElement('input'), { type: 'text', className: 'name', value: a.name });
+      name.setAttribute('aria-label', `Name of axis ${i}`);
+      name.onchange = () => { a.name = name.value.trim() || `dim${i}`; update(); };
+      const size = Object.assign(document.createElement('span'), { className: 'size', textContent: `${a.size}` });
+      const role = document.createElement('select');
+      role.setAttribute('aria-label', `Role of axis ${a.name}`);
+      for (const [v, t] of ROLES) if (v !== 'depth' || mode === '3d') role.append(new Option(t, v, false, v === a.role));
+      role.onchange = () => setRole(i, role.value);
+      div.append(name, size, role);
+      if (a.role === 'index' && a.size > 1) {
+        const slide = document.createElement('div');
+        slide.className = 'slide';
+        const r = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: a.size - 1, value: a.index });
+        r.setAttribute('aria-label', `${a.name} index`);
+        const out = Object.assign(document.createElement('output'), { textContent: `${a.index}` });
+        r.oninput = () => { a.index = +r.value; out.textContent = r.value; schedule(); };
+        slide.append(r, out);
+        div.append(slide);
+      }
+      if (['rows', 'cols', 'depth'].includes(a.role)) {
+        const st = document.createElement('label');
+        st.className = 'step';
+        const inp = Object.assign(document.createElement('input'), { type: 'number', min: 0, step: 'any', value: +(+a.step).toPrecision(6) });
+        inp.onchange = () => { a.step = +inp.value || 1; update(); };
+        st.append('Step', inp, a.unit || 'per pixel');
+        if (a.from) st.append(Object.assign(document.createElement('span'), { className: 'from', textContent: `from ${a.from}` }));
+        div.append(st);
+      }
+      return div;
+    }));
+  }
+
+  function view(key = 'view') {
+    const display = mode === '3d' ? ['depth', 'rows', 'cols'] : ['rows', 'cols'];
+    const idx = display.map(r => axes.findIndex(a => a.role === r));
+    const controls = {};
+    axes.forEach((a, i) => { if (!display.includes(a.role)) controls[i] = a.role === 'index' ? { mode: 'index', index: a.index } : { mode: a.role }; });
+    return { dataset: ds.path, axes: axes.map(a => a.name), display: idx, controls, steps: axes.map(a => a.step),
+      key, autocontrast: $('auto').checked, colormap: $('cmap').value || null };
+  }
+
+  // Live updates: at most one request in flight; slider moves while it runs collapse into one follow-up.
+  let running = false, again = false, timer = null;
+  function schedule() { clearTimeout(timer); timer = setTimeout(update, 60); }
+  async function update() {
+    if (!file || !ds) return;
+    const v = view();
+    if (v.display.some(i => i < 0)) return setStatus(mode === '3d' ? 'Choose a rows, a columns and a depth axis' : 'Choose a rows and a columns axis', true);
+    if (running) { again = true; return; }
+    running = true;
+    try {
+      const [, stats] = await webscope.commands.run('brighteyes-mcs.section', { file, view: v });
+      const s = stats.value;
+      setStatus(`${s.shape.join(' × ')} · values ${s.min.toFixed(0)}–${s.max.toFixed(0)} · ${s.seconds} s${s.cached ? ' (cached)' : ''}`);
+    } catch (err) { setStatus(err.message.split('\n')[0], true); }
+    running = false;
+    if (again) { again = false; update(); }
+  }
+  $('auto').onchange = update;
+  $('cmap').onchange = update;
+  $('dataset').onchange = e => selectDataset(+e.target.value);
+  $('keep').onclick = async () => {
+    try { await webscope.commands.run('brighteyes-mcs.section', { file, view: view('snapshot-' + Date.now()) }); setStatus('Kept a copy as a new layer'); }
+    catch (err) { setStatus(err.message.split('\n')[0], true); }
+  };
+
+  $('fpbtn').onclick = async () => {
+    const ch = axes.findIndex(a => ['channel', 'ch', 'c'].includes(a.name.toLowerCase()));
+    setStatus('Summing all counts per detector element…');
+    try {
+      const [, res] = await webscope.commands.run('brighteyes-mcs.fingerprint', { file, view: { dataset: ds.path, channel_axis: ch >= 0 ? ch : axes.length - 1 } });
+      const { counts, peak, total } = res.value;
+      const n = counts.length, max = Math.max(...counts.flat());
+      const fp = $('fp');
+      fp.hidden = false;
+      fp.innerHTML = `<div class="muted">SPAD fingerprint: peak at row ${peak[0]}, column ${peak[1]}
+        (centre is ${(n - 1) / 2}, ${(n - 1) / 2}) · ${total.toExponential(2)} counts</div>`;
+      const grid = document.createElement('div');
+      grid.className = 'fp';
+      grid.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
+      counts.flat().forEach(c => { const cell = document.createElement('div'); const t = c / max; cell.style.background = `rgb(${255 * t},${143 * t},${163 * t})`; cell.title = `${c}`; grid.append(cell); });
+      fp.append(grid);
+      setStatus('Fingerprint added as a layer');
+    } catch (err) { setStatus(err.message.split('\n')[0], true); }
+  };
+
+  function renderMeta() {
+    const q = $('mfilter').value.toLowerCase();
+    const rows = Object.entries(info.metadata).filter(([k, v]) => !q || k.toLowerCase().includes(q) || String(v).toLowerCase().includes(q));
+    $('meta').replaceChildren(...rows.slice(0, 300).map(([k, v]) => {
+      const tr = document.createElement('tr');
+      const a = document.createElement('td'), b = document.createElement('td');
+      a.textContent = k; b.textContent = typeof v === 'object' ? JSON.stringify(v) : String(v);
+      tr.append(a, b);
+      return tr;
+    }));
+  }
+  $('mfilter').oninput = renderMeta;
+</script>
