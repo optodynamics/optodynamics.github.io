@@ -268,12 +268,14 @@ export async function runCommand(cid, params, ownerId) {
   if (!cmd) throw new Error(`Unknown command ${cid}`);
   const plain = {};
   const layerArgs = [];
+  const inputs = [];
   for (const p of cmd.spec.params) {
     const v = params[p.name];
     if (p.type === 'image' || p.type === 'labels') {
       const layer = L.getLayer(v?.layer);
       if (!layer) throw new Error(`Choose a ${p.type} layer for "${p.label}"`);
-      layerArgs.push([p.name, layer.kind, layer.name, layer.height, layer.width, layer.data.slice()]);
+      layerArgs.push([p.name, layer.kind, layer.name, layer.depth > 1 ? [layer.depth, layer.height, layer.width] : [layer.height, layer.width], layer.data.slice(), layer.scale]);
+      inputs.push(layer);
     } else if (v !== undefined) plain[p.name] = v;
   }
   const t0 = performance.now();
@@ -281,7 +283,10 @@ export async function runCommand(cid, params, ownerId) {
   const secs = ((performance.now() - t0) / 1000).toFixed(2);
   for (const r of results) {
     if (r.kind === 'image' || r.kind === 'labels') {
-      L.addLayer({ name: r.name, kind: r.kind, width: r.shape[1], height: r.shape[0], data: r.data,
+      const [depth, height, width] = r.shape.length === 3 ? r.shape : [1, ...r.shape];
+      // A result on the same voxel grid as an input inherits that input's physical scale.
+      const twin = inputs.find(l => l.width === width && l.height === height && l.depth === depth);
+      L.addLayer({ name: r.name, kind: r.kind, width, height, depth, data: r.data, scale: r.scale || twin?.scale,
         colormap: r.colormap, contrast: r.contrast, owner: ownerId || cmd.pluginId });
       onResult({ kind: 'message', text: `${cmd.spec.title}: added layer "${r.name}" (${secs} s)` });
     } else if (r.kind === 'table') onResult({ ...r, text: `${cmd.spec.title}: ${r.rows.length} rows (${secs} s)` });

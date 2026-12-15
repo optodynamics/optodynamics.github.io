@@ -14,7 +14,12 @@
     <h1>Webscope</h1>
     <label class="btn" for="file-input">Open image…</label>
     <input id="file-input" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg" multiple hidden>
-    <button id="btn-sample" class="btn">Sample data</button>
+    <button id="btn-zarr" class="btn">Open OME-Zarr…</button>
+    <button id="btn-sample" class="btn">Sample 2D</button>
+    <button id="btn-sample3d" class="btn">Sample 3D</button>
+    <span class="seg" role="group" aria-label="View mode">
+      <button id="btn-2d" class="btn" aria-pressed="true">2D</button><button id="btn-3d" class="btn" aria-pressed="false">3D</button>
+    </span>
     <button id="btn-fit" class="btn">Fit view</button>
     <span class="spacer"></span>
     <button id="btn-export" class="btn">Export workspace</button>
@@ -26,9 +31,15 @@
   <main id="main">
     <aside id="dock-left" class="dock" data-dock="left"></aside>
     <div class="splitter v" data-split="left"></div>
-    <section id="viewer">
+    <section id="viewer" tabindex="0" aria-label="Image viewer. Arrow keys change the z slice.">
       <canvas id="canvas"></canvas>
-      <div id="drop-hint">Drop TIFF, PNG or JPEG files here</div>
+      <div id="drop-hint">Drop TIFF, PNG or JPEG files, or an .ome.zarr folder</div>
+      <div id="dims" hidden>
+        <label for="z-slider">z</label>
+        <input type="range" id="z-slider" min="0" max="0" value="0">
+        <output id="z-out">0</output>
+      </div>
+      <div id="hint3d" hidden>Drag to rotate · Shift-drag to pan · Scroll to zoom · Double-click to reset</div>
     </section>
     <div class="splitter h" data-split="bottom"></div>
     <aside id="dock-bottom" class="dock" data-dock="bottom"></aside>
@@ -51,6 +62,27 @@
     <menu>
       <button value="cancel" class="btn">Cancel</button>
       <button value="ok" class="btn primary" id="consent-ok">Install</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="zarr-dlg">
+  <form method="dialog">
+    <h2>Open OME-Zarr</h2>
+    <label class="field">URL of an .ome.zarr image
+      <input type="url" id="zarr-url" placeholder="https://example.org/data/image.ome.zarr" autocomplete="url"></label>
+    <div class="row" style="margin-top:8px">
+      <button type="button" class="btn" id="zarr-inspect">Read metadata</button>
+      <label class="btn" for="zarr-folder">Choose local folder…</label>
+      <input type="file" id="zarr-folder" webkitdirectory hidden>
+    </div>
+    <p class="muted">Remote data must be served with CORS headers. Local folders are read in the browser and never uploaded.</p>
+    <div id="zarr-info"></div>
+    <progress id="zarr-progress" hidden></progress>
+    <div id="zarr-status" class="muted" role="status"></div>
+    <menu>
+      <button value="cancel" class="btn">Close</button>
+      <button type="button" class="btn primary" id="zarr-load" disabled>Load</button>
     </menu>
   </form>
 </dialog>

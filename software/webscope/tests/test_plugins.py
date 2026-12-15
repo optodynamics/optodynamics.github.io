@@ -33,8 +33,20 @@ def blobs(h=256, w=256, n=25, seed=0):
     return (img + rng.normal(0, 20, img.shape)).astype(np.float32)
 
 
-def run(cid, params, layers, h, w):
-    args = [[k, kind, name, h, w, FakeJsBuffer(a)] for k, (kind, name, a) in layers.items()]
+def blobs3d(d=24, h=128, w=128, n=25, seed=1):
+    """Round objects in a stack whose z voxels are 4x longer than x/y (scale z, y, x = 2, 0.5, 0.5)."""
+    rng = np.random.default_rng(seed)
+    zz, yy, xx = np.mgrid[0:d, 0:h, 0:w]
+    img = np.full((d, h, w), 100.0)
+    for _ in range(n):
+        cz, cy, cx, r = rng.uniform(4, d - 4), rng.uniform(12, h - 12), rng.uniform(12, w - 12), rng.uniform(6, 9)
+        dist = np.sqrt(((zz - cz) * 4) ** 2 + (yy - cy) ** 2 + (xx - cx) ** 2)
+        img += 1000 / (1 + np.exp((dist - r) * 1.5))
+    return (img + rng.normal(0, 20, img.shape)).astype(np.float32)
+
+
+def run(cid, params, layers, scale=(1.0, 1.0, 1.0)):
+    args = [[k, kind, name, list(a.shape), FakeJsBuffer(a), list(scale)] for k, (kind, name, a) in layers.items()]
     metas, arrays = webscope.run(cid, json.dumps(params), args)
     return json.loads(metas), arrays
 
@@ -45,22 +57,22 @@ def main():
         specs = json.loads(webscope.load_plugin(pid, str(ROOT / "plugins" / pid), manifest["python"]["module"]))
         print(f"{pid}: {[s['title'] for s in specs]}")
 
-    img = blobs()
-    h, w = img.shape
-    meta, arr = run("gaussian-blur.gaussian_blur", {"sigma": 2.0}, {"image": ("image", "img", img)}, h, w)
-    assert meta[0]["kind"] == "image" and arr[0].dtype == np.float32 and arr[0].shape == (h, w)
+    for img, scale in [(blobs(), (1.0, 1.0, 1.0)), (blobs3d(), (2.0, 0.5, 0.5))]:
+        dim = f"{img.ndim}D {img.shape}"
+        meta, arr = run("gaussian-blur.gaussian_blur", {"sigma": 2.0}, {"image": ("image", "img", img)}, scale)
+        assert meta[0]["kind"] == "image" and arr[0].dtype == np.float32 and arr[0].shape == img.shape
 
-    meta, arr = run("nuclei-segmentation.segment_nuclei",
-                    {"smoothing": 1.0, "method": "otsu", "min_size": 20, "split_touching": True},
-                    {"image": ("image", "img", img)}, h, w)
-    labels = arr[0]
-    assert meta[0]["kind"] == "labels" and labels.dtype == np.int32 and labels.max() > 10
-    print(f"segmented {labels.max()} objects")
+        meta, arr = run("nuclei-segmentation.segment_nuclei",
+                        {"smoothing": 1.0, "method": "otsu", "min_size": 20, "split_touching": True},
+                        {"image": ("image", "img", img)}, scale)
+        labels = arr[0]
+        assert meta[0]["kind"] == "labels" and labels.dtype == np.int32 and labels.shape == img.shape and labels.max() > 10
+        print(f"{dim}: segmented {labels.max()} objects (expected about 25); result scale {meta[0].get('scale')}")
 
-    meta, _ = run("region-measurements.measure_regions", {},
-                  {"labels": ("labels", "nuclei", labels), "intensity": ("image", "img", img)}, h, w)
-    assert meta[0]["kind"] == "table" and len(meta[0]["rows"]) == labels.max()
-    print(f"measured {len(meta[0]['rows'])} regions; columns: {meta[0]['columns']}")
+        meta, _ = run("region-measurements.measure_regions", {},
+                      {"labels": ("labels", "nuclei", labels), "intensity": ("image", "img", img)}, scale)
+        assert meta[0]["kind"] == "table" and len(meta[0]["rows"]) == labels.max()
+        print(f"{dim}: measured {len(meta[0]['rows'])} regions; columns: {meta[0]['columns']}")
     print("all plugin tests passed")
 
 

@@ -34,12 +34,18 @@ export function addLayer(spec) {
   const data = kind === 'labels'
     ? (spec.data instanceof Int32Array ? spec.data : Int32Array.from(spec.data))
     : (spec.data instanceof Float32Array ? spec.data : Float32Array.from(spec.data));
-  if (data.length !== spec.width * spec.height) throw new Error(`Layer "${spec.name}": data length does not match ${spec.width}×${spec.height}`);
+  const depth = spec.depth || 1;
+  if (data.length !== spec.width * spec.height * depth)
+    throw new Error(`Layer "${spec.name}": data length ${data.length} does not match ${spec.width}×${spec.height}×${depth}`);
   const range = spec.range || dataRange(data);
   const layer = {
     id: spec.id || newId(),
     name: spec.name || (kind === 'labels' ? 'Labels' : 'Image'),
-    kind, width: spec.width, height: spec.height, data, range,
+    kind, width: spec.width, height: spec.height, depth, data, range,
+    scale: Array.isArray(spec.scale) && spec.scale.length === 3 && spec.scale.every(v => v > 0) ? spec.scale.map(Number) : [1, 1, 1], // [z, y, x] world units per voxel
+    rendering: spec.rendering === 'translucent' ? 'translucent' : 'mip', // 3D view: maximum intensity or translucent
+    density: spec.density ?? 1,
+    source: spec.source || null, // where the data came from, e.g. a remote OME-Zarr that can be re-read instead of stored
     visible: spec.visible ?? true,
     opacity: spec.opacity ?? (kind === 'labels' ? 0.55 : 1),
     colormap: COLORMAPS.includes(spec.colormap) ? spec.colormap : 'gray',
@@ -91,6 +97,6 @@ export function snapshot() {
 
 // Metadata only, safe to hand to plugins and to JSON.
 export function describe(l) {
-  return { id: l.id, name: l.name, kind: l.kind, width: l.width, height: l.height, range: l.range,
+  return { id: l.id, name: l.name, kind: l.kind, width: l.width, height: l.height, depth: l.depth, scale: l.scale, range: l.range,
     visible: l.visible, opacity: l.opacity, colormap: l.colormap, contrast: l.contrast };
 }

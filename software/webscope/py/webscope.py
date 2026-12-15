@@ -30,21 +30,27 @@ _current_plugin: str | None = None
 
 
 class Image:
-    """A 2D image layer. ``data`` is a float32 numpy array of shape (height, width)."""
+    """An image layer. ``data`` is a float32 numpy array of shape (y, x) or (z, y, x)."""
     kind = "image"
 
-    def __init__(self, data, name: str | None = None, colormap: str | None = None, contrast=None):
+    def __init__(self, data, name: str | None = None, colormap: str | None = None, contrast=None, scale=None):
         self.data = np.asarray(data)
         self.name = name
         self.colormap = colormap
         self.contrast = contrast
+        # Physical size of one voxel along each axis, same order as data.shape (for example z, y, x in micrometers).
+        self.scale = tuple(scale) if scale is not None else (1.0,) * self.data.ndim
+
+    def sigma(self, sigma_xy: float):
+        """Per-axis smoothing sigma in voxels for an isotropic sigma given in x/y voxels."""
+        return tuple(sigma_xy * self.scale[-1] / s for s in self.scale)
 
     def __repr__(self):
         return f"{type(self).__name__}(name={self.name!r}, shape={self.data.shape}, dtype={self.data.dtype})"
 
 
 class Labels(Image):
-    """A 2D integer label image: 0 is background, each object has its own positive id."""
+    """An integer label image, 2D or 3D: 0 is background, each object has its own positive id."""
     kind = "labels"
 
 
@@ -170,8 +176,8 @@ def _pack_one(result, cid):
         result = Labels(result) if result.dtype.kind in "iub" and result.dtype != np.uint16 else Image(result)
     if isinstance(result, Image):
         arr = np.squeeze(np.asarray(result.data))
-        if arr.ndim != 2:
-            raise ValueError(f"{cid} returned an array of shape {arr.shape}; this proof of principle shows 2D layers only")
+        if arr.ndim not in (2, 3):
+            raise ValueError(f"{cid} returned an array of shape {arr.shape}; layers must be 2D (y, x) or 3D (z, y, x)")
         if result.kind == "labels":
             arr = np.ascontiguousarray(arr, dtype=np.int32)
         else:
@@ -181,6 +187,9 @@ def _pack_one(result, cid):
             meta["colormap"] = result.colormap
         if result.contrast is not None:
             meta["contrast"] = [float(result.contrast[0]), float(result.contrast[1])]
+        if result.scale is not None and len(result.scale) == arr.ndim and any(float(v) != 1.0 for v in result.scale):
+            sc = [float(v) for v in result.scale]
+            meta["scale"] = sc if arr.ndim == 3 else [1.0] + sc
         return meta, arr
     raise TypeError(f"{cid} returned {type(result).__name__}; return Image, Labels, Table, str, a numpy array or a tuple of these")
 
@@ -203,14 +212,16 @@ def call(cid: str, params: dict):
 
 
 def run(cid: str, params_json: str, layer_args):
-    """Entry point from JavaScript. ``layer_args`` holds [param, kind, name, height, width, typed array] items."""
+    """Entry point from JavaScript. ``layer_args`` holds [param, kind, name, shape, typed array, scale] items;
+    shape is [height, width] for 2D layers and [depth, height, width] for 3D layers; scale is [z, y, x]."""
     params = json.loads(params_json)
     for item in layer_args:
-        pname, kind, name, h, w, buf = item[0], item[1], item[2], int(item[3]), int(item[4]), item[5]
+        pname, kind, name, shape, buf = item[0], item[1], item[2], tuple(int(v) for v in item[3]), item[4]
         raw = buf.to_bytes() if hasattr(buf, "to_bytes") else bytes(buf)
         dtype = np.int32 if kind == "labels" else np.float32
-        arr = np.frombuffer(raw, dtype=dtype).reshape(h, w)
-        params[pname] = (Labels if kind == "labels" else Image)(arr, name=name)
+        arr = np.frombuffer(raw, dtype=dtype).reshape(shape)
+        scale = tuple(float(v) for v in item[5])[-arr.ndim:] if len(item) > 5 else None
+        params[pname] = (Labels if kind == "labels" else Image)(arr, name=name, scale=scale)
     try:
         return call(cid, params)
     except Exception as exc:

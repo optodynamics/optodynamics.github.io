@@ -4,7 +4,9 @@ import * as L from './layers.js';
 import * as layout from './layout.js';
 import * as plugins from './plugins.js';
 import { Renderer } from './renderer.js';
-import { sampleCells, readFile } from './io.js';
+import { sampleCells, sampleCells3D, readFile } from './io.js';
+import { initZarrUI } from './zarr-ui.js';
+import { filesToMap, readDirectoryEntry } from './omezarr.js';
 import { onPythonStatus } from './python.js';
 
 const $ = s => document.querySelector(s);
@@ -64,7 +66,7 @@ function renderLayerList() {
     const sw = l.kind === 'labels' ? 'conic-gradient(#f66,#6f6,#66f,#f6f,#f66)' : (L.CMAP_SWATCH[l.colormap] || '#ccc');
     li.innerHTML = `<input type="checkbox" aria-label="Show ${esc(l.name)}" ${l.visible ? 'checked' : ''}>
       <span class="swatch" style="background:${sw}"></span>
-      <span class="name" title="${esc(l.name)}">${esc(l.name)}</span><span class="kind">${l.kind}</span>
+      <span class="name" title="${esc(l.name)}">${esc(l.name)}</span><span class="kind">${l.kind}${l.depth > 1 ? ' 3D' : ''}</span>
       <button class="btn small" data-act="up" aria-label="Move layer up">↑</button>
       <button class="btn small" data-act="down" aria-label="Move layer down">↓</button>
       <button class="btn small" data-act="del" aria-label="Delete layer">✕</button>`;
@@ -99,8 +101,17 @@ function renderProps() {
     <div class="row">
       <label class="field" style="flex:1">Colormap<select class="input" id="p-cmap">${L.COLORMAPS.map(c => `<option ${c === l.colormap ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
       <label class="field" style="flex:1">Blending<select class="input" id="p-blend">${['additive', 'translucent'].map(b => `<option ${b === l.blending ? 'selected' : ''}>${b}</option>`).join('')}</select></label>
-    </div>` : `<p class="muted">${countLabels(l)} objects</p>`}
-    <p class="muted">${l.width} × ${l.height} px · values ${fmt(lo)} – ${fmt(hi)}${l.owner ? ` · made by ${esc(l.owner)}` : ''}</p>`;
+    </div>
+    ${l.depth > 1 ? `<div class="row">
+      <label class="field" style="flex:1">3D rendering<select class="input" id="p-render">
+        <option value="mip" ${l.rendering === 'mip' ? 'selected' : ''}>Max intensity</option>
+        <option value="translucent" ${l.rendering === 'translucent' ? 'selected' : ''}>Translucent</option></select></label>
+      <label class="field" style="flex:1" ${l.rendering === 'translucent' ? '' : 'hidden'} id="f-density"><span>Density <output id="o-den">${l.density}</output></span>
+        <input type="range" id="p-density" min="0.1" max="10" step="0.1" value="${l.density}"></label>
+    </div>` : ''}` : `<p class="muted">${countLabels(l)} objects</p>`}
+    <p class="muted">${l.depth > 1 ? `${l.width} × ${l.height} × ${l.depth}` : `${l.width} × ${l.height}`} px
+      · voxel ${l.scale[2]} × ${l.scale[1]}${l.depth > 1 ? ` × ${l.scale[0]}` : ''} · values ${fmt(lo)} – ${fmt(hi)}
+      ${l.source?.kind === 'ome-zarr' ? ` · OME-Zarr level ${l.source.level}${l.source.url ? ' (remote)' : ' (local)'}` : ''}${l.owner ? ` · made by ${esc(l.owner)}` : ''}</p>`;
   const on = (id, ev, fn) => propsBody.querySelector(id)?.addEventListener(ev, fn);
   on('#p-name', 'change', e => { L.updateLayer(l.id, { name: e.target.value }); renderLayerList(); });
   on('#p-op', 'input', e => { L.updateLayer(l.id, { opacity: +e.target.value }); $('#o-op').textContent = (+e.target.value).toFixed(2); });
@@ -114,10 +125,14 @@ function renderProps() {
   on('#p-full', 'click', () => setContrast(lo, hi));
   on('#p-cmap', 'change', e => { L.updateLayer(l.id, { colormap: e.target.value }); renderLayerList(); });
   on('#p-blend', 'change', e => L.updateLayer(l.id, { blending: e.target.value }));
+  on('#p-render', 'change', e => { L.updateLayer(l.id, { rendering: e.target.value }); propsBody.querySelector('#f-density').hidden = e.target.value !== 'translucent'; });
+  on('#p-density', 'input', e => { L.updateLayer(l.id, { density: +e.target.value }); $('#o-den').textContent = e.target.value; });
 }
 function countLabels(l) {
+  if (l._count && l._count[0] === l.version) return l._count[1];
   const s = new Set();
   for (let i = 0; i < l.data.length; i++) if (l.data[i]) s.add(l.data[i]);
+  l._count = [l.version, s.size];
   return s.size;
 }
 
@@ -141,9 +156,12 @@ async function renderPlugins() {
     <div><b>Example registry</b></div>
     ${registry.plugins.map(p => {
       const id = p.manifest.split('/')[0];
-      return `<div class="plugin-card"><div class="top"><b>${esc(p.name)}</b></div><div class="muted">${esc(p.summary)}</div>
-        <div class="row"><button class="btn small ${plugins.isInstalled(id) ? '' : 'primary'}" data-install="${esc(new URL(p.manifest, REGISTRY_URL).href)}" ${plugins.isInstalled(id) ? 'disabled' : ''}>
-        ${plugins.isInstalled(id) ? 'Installed' : 'Install'}</button></div></div>`;
+      const have = inst.find(r => r.manifest.id === id);
+      const update = have && p.version && have.manifest.version !== p.version;
+      const label = !have ? 'Install' : update ? `Update to ${esc(p.version)}` : 'Installed';
+      return `<div class="plugin-card"><div class="top"><b>${esc(p.name)}</b>${p.version ? `<span class="tag">${esc(p.version)}</span>` : ''}</div><div class="muted">${esc(p.summary)}</div>
+        <div class="row"><button class="btn small ${!have || update ? 'primary' : ''}" data-install="${esc(new URL(p.manifest, REGISTRY_URL).href)}" ${have && !update ? 'disabled' : ''}>
+        ${label}</button></div></div>`;
     }).join('')}
     <form id="install-url" class="field">
       <b style="color:var(--ink)">Install from a URL</b>
@@ -177,10 +195,11 @@ async function doInstall(url) {
 let metaTimer = null;
 function saveLayerMeta() {
   clearTimeout(metaTimer);
-  metaTimer = setTimeout(() => store.set('layer-meta', L.snapshot().map(({ data, ...m }) => m)), 300);
+  metaTimer = setTimeout(() => store.set('layer-meta', L.snapshot().map(({ data, _count, ...m }) => m)), 300);
 }
 L.bus.addEventListener('change', ({ detail: { reason, layer } }) => {
-  if (reason === 'add') store.set('layer-data:' + layer.id, layer.data);
+  // Remote OME-Zarr layers are re-read from their URL on restore, so their voxels are not copied into the browser.
+  if (reason === 'add' && !layer.source?.url) store.set('layer-data:' + layer.id, layer.data);
   if (reason === 'remove') store.del('layer-data:' + layer.id);
   saveLayerMeta();
 });
@@ -188,8 +207,17 @@ async function restoreLayers() {
   const meta = (await store.get('layer-meta')) || [];
   let n = 0;
   for (const m of meta) {
-    const data = await store.get('layer-data:' + m.id);
-    if (data) { L.addLayer({ ...m, data }); n++; }
+    try {
+      const data = await store.get('layer-data:' + m.id);
+      if (data) { L.addLayer({ ...m, data }); n++; continue; }
+      if (m.source?.url) {
+        const { reload } = await import('./omezarr.js');
+        log(`Re-reading ${m.name} from ${new URL(m.source.url).host}…`);
+        const spec = await reload(m.source);
+        L.addLayer({ ...spec, ...m, data: spec.data });
+        n++;
+      }
+    } catch (err) { log(`Could not restore ${m.name}: ${err.message}`, true); }
   }
   return n;
 }
@@ -200,21 +228,26 @@ function initViewer(renderer) {
   const dpr = () => window.devicePixelRatio || 1;
   let drag = null;
   canvas.addEventListener('pointerdown', e => {
-    drag = { x: e.clientX, y: e.clientY };
+    drag = { x: e.clientX, y: e.clientY, pan: e.shiftKey || e.button === 1 || e.button === 2 };
     canvas.setPointerCapture(e.pointerId);
     canvas.classList.add('panning');
   });
   canvas.addEventListener('pointermove', e => {
     const r = canvas.getBoundingClientRect();
     if (drag) {
-      renderer.pan((e.clientX - drag.x) * dpr(), (e.clientY - drag.y) * dpr());
-      drag = { x: e.clientX, y: e.clientY };
+      const dx = (e.clientX - drag.x) * dpr(), dy = (e.clientY - drag.y) * dpr();
+      if (renderer.mode === '3d' && !drag.pan) renderer.orbit(dx / dpr(), dy / dpr());
+      else renderer.pan(dx, dy);
+      drag.x = e.clientX; drag.y = e.clientY;
     }
-    const [ix, iy] = renderer.toImage((e.clientX - r.left) * dpr(), (e.clientY - r.top) * dpr());
+    if (renderer.mode === '3d') { $('#st-cursor').textContent = '3D view'; return; }
+    const [wx, wy] = renderer.toWorld((e.clientX - r.left) * dpr(), (e.clientY - r.top) * dpr());
     const l = L.selected();
-    const x = Math.floor(ix), y = Math.floor(iy);
-    $('#st-cursor').textContent = l && x >= 0 && y >= 0 && x < l.width && y < l.height
-      ? `x ${x}  y ${y}  ${l.name}: ${fmt(l.data[y * l.width + x])}` : `x ${x}  y ${y}`;
+    if (!l) return;
+    const x = Math.floor(wx / l.scale[2]), y = Math.floor(wy / l.scale[1]);
+    const z = l.depth > 1 ? renderer.sliceIndexFor(l) : 0;
+    const inside = x >= 0 && y >= 0 && x < l.width && y < l.height && z >= 0 && z < l.depth;
+    $('#st-cursor').textContent = `x ${x}  y ${y}${l.depth > 1 ? `  z ${z}` : ''}` + (inside ? `  ${l.name}: ${fmt(l.data[(z * l.height + y) * l.width + x])}` : '');
   });
   const end = () => { drag = null; canvas.classList.remove('panning'); };
   canvas.addEventListener('pointerup', end);
@@ -225,11 +258,26 @@ function initViewer(renderer) {
     renderer.zoomAt(Math.exp(-e.deltaY * 0.0015), (e.clientX - r.left) * dpr(), (e.clientY - r.top) * dpr());
   }, { passive: false });
   canvas.addEventListener('dblclick', () => renderer.fit());
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
 
   const viewer = $('#viewer');
   viewer.addEventListener('dragover', e => { e.preventDefault(); viewer.classList.add('dragover'); });
   viewer.addEventListener('dragleave', () => viewer.classList.remove('dragover'));
-  viewer.addEventListener('drop', e => { e.preventDefault(); viewer.classList.remove('dragover'); openFiles(e.dataTransfer.files); });
+  viewer.addEventListener('drop', async e => {
+    e.preventDefault();
+    viewer.classList.remove('dragover');
+    // A dropped folder is read as an OME-Zarr; plain files go through the image readers.
+    const dir = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry?.()).find(en => en && en.isDirectory);
+    if (dir) {
+      try {
+        log(`Reading folder ${dir.name}…`);
+        const { name, map } = filesToMap(await readDirectoryEntry(dir));
+        zarrUI.open({ map, name });
+      } catch (err) { log(`${dir.name}: ${err.message}`, true); }
+      return;
+    }
+    openFiles(e.dataTransfer.files);
+  });
 }
 
 async function openFiles(files) {
@@ -254,8 +302,31 @@ function download(name, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+// ------------------------------------------------------------------ dimensions and view mode
+function updateDims() {
+  const steps = renderer ? renderer.depthSteps() : 1;
+  const show = renderer && renderer.mode === '2d' && steps > 1;
+  $('#dims').hidden = !show;
+  $('#hint3d').hidden = !(renderer && renderer.mode === '3d');
+  if (!show) return;
+  if (renderer.zIndex >= steps) renderer.setZ(steps - 1);
+  const s = $('#z-slider');
+  s.max = steps - 1;
+  s.value = renderer.zIndex;
+  $('#z-out').textContent = `${renderer.zIndex + 1} / ${steps}`;
+}
+function setMode(mode, save = true) {
+  if (!renderer) return;
+  if (mode === '3d' && !L.layers.some(l => l.depth > 1)) log('No 3D layers yet: 2D layers lie flat in the 3D view. Try "Sample 3D" or an OME-Zarr stack.');
+  renderer.setMode(mode);
+  $('#btn-2d').setAttribute('aria-pressed', mode === '2d');
+  $('#btn-3d').setAttribute('aria-pressed', mode === '3d');
+  updateDims();
+  if (save) store.set('view', { mode, z: renderer.zIndex });
+}
+
 // ------------------------------------------------------------------ boot
-let renderer;
+let renderer, zarrUI;
 async function boot() {
   store.requestPersistence();
   await layout.initLayout();
@@ -267,11 +338,13 @@ async function boot() {
 
   try { renderer = new Renderer($('#canvas')); }
   catch (err) { $('#viewer').innerHTML = `<p style="padding:20px">${esc(err.message)}</p>`; }
+  let lastError = '';
+  if (renderer) renderer.onError = err => { if (err.message !== lastError) { lastError = err.message; log(err.message, true); } };
 
   L.bus.addEventListener('change', ({ detail: { reason, layer } }) => {
     if (reason === 'remove' && layer) renderer?.forget(layer.id);
     renderer?.request();
-    if (reason !== 'update') { renderLayerList(); renderProps(); }
+    if (reason !== 'update') { renderLayerList(); renderProps(); updateDims(); }
   });
   if (renderer) initViewer(renderer);
 
@@ -281,6 +354,32 @@ async function boot() {
 
   $('#file-input').onchange = e => { openFiles(e.target.files); e.target.value = ''; };
   $('#btn-sample').onclick = () => { const first = !L.layers.length; sampleCells().forEach(s => L.addLayer(s)); if (first) renderer?.fit(); };
+  $('#btn-sample3d').onclick = () => {
+    sampleCells3D().forEach(s => L.addLayer(s));
+    renderer?.fit();
+    log('Added a 3D sample stack (48 z-slices, z voxels twice as long as x/y)');
+  };
+  $('#btn-2d').onclick = () => setMode('2d');
+  $('#btn-3d').onclick = () => setMode('3d');
+  let zSave = null;
+  const saveZ = () => { clearTimeout(zSave); zSave = setTimeout(() => store.set('view', { mode: renderer.mode, z: renderer.zIndex }), 400); };
+  $('#z-slider').oninput = e => { renderer.setZ(+e.target.value); updateDims(); saveZ(); };
+  $('#viewer').addEventListener('keydown', e => {
+    if (renderer?.mode !== '2d') return;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); renderer.setZ(renderer.zIndex + 1); updateDims(); saveZ(); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); renderer.setZ(renderer.zIndex - 1); updateDims(); saveZ(); }
+  });
+  zarrUI = initZarrUI({
+    limits: { max2D: renderer?.max2D || 4096, max3D: renderer?.max3D || 256 },
+    log,
+    onLayers: specs => {
+      specs.forEach(s => L.addLayer(s));
+      if (renderer && specs.some(s => s.depth > 1)) renderer.setZ(Math.floor(specs[0].depth / 2));
+      renderer?.fit();
+      updateDims();
+    },
+  });
+  $('#btn-zarr').onclick = () => zarrUI.open();
   $('#btn-fit').onclick = () => renderer?.fit();
   $('#btn-reset').onclick = async () => {
     if (!confirm('Remove all layers, plugins and layout settings from this browser?')) return;
@@ -313,7 +412,9 @@ async function boot() {
 
   const restored = await restoreLayers();
   if (!restored) sampleCells().forEach(s => L.addLayer(s));
-  renderer?.fit();
+  const view = (await store.get('view')) || {};
+  if (renderer && view.z != null) renderer.zIndex = view.z;
+  setMode(view.mode === '3d' ? '3d' : '2d', false);
   log(restored ? `Restored ${restored} layers from this browser` : 'Loaded sample data');
   if (!store.persistent) log('Browser storage is unavailable here, so nothing will be kept after you close the page', true);
 
