@@ -20,6 +20,8 @@
   .axis .slide { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
   .axis .slide input { flex: 1; accent-color: #ff8fa3; }
   .axis .slide output { min-width: 6ch; text-align: right; font-variant-numeric: tabular-nums; }
+  .axis .slide button.play { min-width: 34px; padding: 4px 0; }
+  .axis .slide button.play[aria-pressed=true] { background: #ff8fa3; color: #2a0d16; border-color: #ff8fa3; }
   .axis .step { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; color: #bfaec8; }
   .axis .step .from { flex-basis: 100%; font-size: 11px; overflow-wrap: anywhere; }
   .axis .step input { width: 7em; }
@@ -109,6 +111,7 @@
   }
 
   function selectDataset(i) {
+    stopPlay();
     ds = info.datasets[i];
     const used = {};
     axes = ds.shape.map((size, a) => {
@@ -150,6 +153,7 @@
   }
 
   function renderAxes() {
+    sliders.clear();
     $('axes').replaceChildren(...axes.map((a, i) => {
       const div = document.createElement('div');
       div.className = 'axis';
@@ -169,7 +173,10 @@
         r.setAttribute('aria-label', `${a.name} index`);
         const out = Object.assign(document.createElement('output'), { textContent: `${a.index}` });
         r.oninput = () => { a.index = +r.value; out.textContent = r.value; schedule(); };
-        slide.append(r, out);
+        const btn = Object.assign(document.createElement('button'), { className: 'play', type: 'button' });
+        btn.onclick = () => togglePlay(i);
+        sliders.set(i, { range: r, out, btn });
+        slide.append(btn, r, out);
         div.append(slide);
       }
       if (['rows', 'cols', 'depth'].includes(a.role)) {
@@ -183,7 +190,51 @@
       }
       return div;
     }));
+    showPlayState();
   }
+
+  // ---- Playback: one slider at a time steps through its indices at about 5 frames per second.
+  // A frame advances only after the previous one is on screen, so slow reads lower the rate instead of
+  // piling up requests. Starting a player pauses any other, here or in the viewer (via webscope.playback).
+  const FPS = 5;
+  const sliders = new Map(); // axis -> { range, out, btn }
+  let playing = null;        // { axis, token }
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  function showPlayState() {
+    for (const [i, s] of sliders) {
+      const on = playing?.axis === i;
+      s.btn.textContent = on ? '❚❚' : '▶';
+      s.btn.setAttribute('aria-pressed', on);
+      s.btn.setAttribute('aria-label', `${on ? 'Pause' : 'Play'} ${axes[i].name}`);
+      s.btn.title = on ? 'Pause' : `Play through ${axes[i].name} at ${FPS} frames per second`;
+    }
+  }
+  function stopPlay() {
+    if (!playing) return;
+    playing = null;
+    showPlayState();
+  }
+  async function togglePlay(i) {
+    if (playing?.axis === i) return stopPlay();
+    const token = {};
+    playing = { axis: i, token };
+    showPlayState();
+    webscope.playback?.started();
+    while (playing?.token === token) {
+      const a = axes[i];
+      if (!a || a.role !== 'index' || a.size < 2) { stopPlay(); break; }
+      const t0 = performance.now();
+      while (running) await sleep(15);         // let the previous frame finish
+      if (playing?.token !== token) break;
+      a.index = (a.index + 1) % a.size;        // loop back to 0 after the last index
+      const s = sliders.get(i);
+      if (s) { s.range.value = a.index; s.out.textContent = a.index; }
+      await update();
+      await sleep(Math.max(0, 1000 / FPS - (performance.now() - t0)));
+    }
+  }
+  webscope.on('playback', stopPlay); // another player (e.g. the viewer's z slider) started
 
   function view(key = 'view') {
     const display = mode === '3d' ? ['depth', 'rows', 'cols'] : ['rows', 'cols'];
