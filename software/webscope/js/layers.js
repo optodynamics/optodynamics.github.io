@@ -38,7 +38,7 @@ export function addLayer(spec) {
   const depth = spec.depth || 1;
   if (data.length !== spec.width * spec.height * depth)
     throw new Error(`Layer "${spec.name}": data length ${data.length} does not match ${spec.width}×${spec.height}×${depth}`);
-  const range = spec.range || dataRange(data);
+  const range = unionRange(spec.range || dataRange(data), spec.dataRange);
   const layer = {
     id: spec.id || newId(),
     name: spec.name || (kind === 'labels' ? 'Labels' : 'Image'),
@@ -52,6 +52,8 @@ export function addLayer(spec) {
     colormap: (c => (COLORMAPS.includes(c) ? c : 'gray'))(/^red[ _-]?hot$/i.test(spec.colormap || '') ? 'hot' : spec.colormap),
     blending: spec.blending || (kind === 'labels' ? 'translucent' : 'additive'),
     contrast: spec.contrast || (kind === 'image' ? autoContrast(data) : range),
+    // Off: contrast keeps its absolute values when the layer's data changes (e.g. scrolling frames in a plugin).
+    autoContrast: spec.autoContrast ?? false,
     owner: spec.owner || null,
     key: spec.key || null, // plugin-assigned key: results with the same key update this layer in place
     version: 1,
@@ -62,6 +64,11 @@ export function addLayer(spec) {
   return layer;
 }
 
+const unionRange = (...rs) => {
+  const ok = rs.filter(r => Array.isArray(r) && r.length === 2 && isFinite(r[0]) && isFinite(r[1]));
+  return [Math.min(...ok.map(r => r[0])), Math.max(...ok.map(r => r[1]))];
+};
+
 export function getLayer(id) { return layers.find(l => l.id === id); }
 export function selected() { return getLayer(selectedId) || layers[layers.length - 1] || null; }
 export function select(id) { selectedId = id; emit('select', getLayer(id)); }
@@ -71,10 +78,16 @@ export function updateLayer(id, patch) {
   if (!l) return;
   if (patch.data) {
     l.version++;
-    l.range = dataRange(patch.data);
-    // Keep the user's contrast while it still overlaps the new data; otherwise re-estimate it.
-    if (!patch.contrast && l.kind === 'image' && (l.contrast[0] >= l.range[1] || l.contrast[1] <= l.range[0])) patch.contrast = autoContrast(patch.data);
-  }
+    // The slider range covers every frame shown since the view's shape last changed, plus any full-data
+    // range a plugin supplies, so the high slider reaches the maximum of the data, not just of this frame.
+    const sameShape = ['width', 'height', 'depth'].every(k => patch[k] === undefined || patch[k] === l[k]);
+    l.range = unionRange(dataRange(patch.data), patch.dataRange, sameShape ? l.range : null);
+    // Contrast changes with the data only when the layer's auto-contrast switch is on; otherwise the
+    // absolute low/high values stay exactly as they were.
+    if (l.kind === 'image' && l.autoContrast) patch.contrast = patch.contrast || autoContrast(patch.data);
+    else delete patch.contrast;
+  } else if (patch.dataRange) l.range = unionRange(l.range, patch.dataRange);
+  delete patch.dataRange;
   Object.assign(l, patch);
   emit('update', l);
 }

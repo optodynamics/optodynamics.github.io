@@ -4,7 +4,7 @@
     {
       "manifest": "brighteyes-mcs/plugin.json",
       "name": "BrightEyes-MCS files",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "summary": "Open ISM .h5 files from BrightEyes-MCS; browse any axes with sliders in 2D or 3D, with optional sums and projections (Python + panel)."
     },
     {

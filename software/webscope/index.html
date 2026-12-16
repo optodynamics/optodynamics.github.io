@@ -9,7 +9,7 @@
 <script>
   // Release version. Change it whenever you deploy: every app file below is requested with ?v=<version>, so
   // browsers fetch the new code at once instead of reusing a cached copy (GitHub Pages lets them cache for 10 minutes).
-  const WEBSCOPE_VERSION = '2026.12.16-7';
+  const WEBSCOPE_VERSION = '2026.12.16-8';
   window.WEBSCOPE_VERSION = WEBSCOPE_VERSION;
   const modules = ['app', 'layers', 'layout', 'plugins', 'python', 'renderer', 'io', 'omezarr', 'zarr-ui', 'store', 'colormaps', 'vendor/zarrita/zarrita'];
   // An import map rewrites every module import (static and dynamic) to its versioned URL.
@@ -37,9 +37,6 @@
     </span>
     <button id="btn-fit" class="btn">Fit view</button>
     <span class="spacer"></span>
-    <button id="btn-export" class="btn">Export workspace</button>
-    <label class="btn" for="import-input">Import workspace</label>
-    <input id="import-input" type="file" accept=".json" hidden>
     <button id="btn-plugins" class="btn" aria-haspopup="dialog">Plugins</button>
     <button id="btn-reset" class="btn danger">Reset</button>
   </header>
@@ -91,7 +88,14 @@
     <h3>Available plugins</h3>
     <div class="ptiles" id="plugins-available"></div>
     <div id="plugins-status" class="muted" role="status"></div>
-    <menu><button type="button" class="btn" id="plugins-close">Close</button></menu>
+    <menu class="split">
+      <button type="button" class="btn" id="plugins-close">Close</button>
+      <span class="group">
+        <button type="button" id="btn-export" class="btn" title="Save the installed plugins and the layout as a file">Export workspace</button>
+        <label class="btn" for="import-input" title="Install the plugins and restore the layout from an exported file">Import workspace</label>
+        <input id="import-input" type="file" accept=".json" hidden>
+      </span>
+    </menu>
   </div>
 </dialog>
 

@@ -24,8 +24,8 @@ import typing
 
 import numpy as np
 
-__version__ = "0.6.0"  # bump when plugins gain new SDK features (0.3: File, dict, hidden, keyed layers; 0.4: datasets;
-                       # 0.5: optional parameters and show_if; 0.6: axis menus with axis_of)
+__version__ = "0.7.0"  # bump when plugins gain new SDK features (0.3: File, dict, hidden, keyed layers; 0.4: datasets;
+                       # 0.5: optional parameters and show_if; 0.6: axis menus with axis_of; 0.7: data_range)
 
 __all__ = ["command", "Image", "Labels", "Table", "File", "Dataset", "publish", "unpublish", "datasets"]
 
@@ -39,13 +39,15 @@ class Image:
     kind = "image"
 
     def __init__(self, data, name: str | None = None, colormap: str | None = None, contrast=None, scale=None,
-                 key: str | None = None):
+                 key: str | None = None, data_range=None):
         self.data = np.asarray(data)
         self.name = name
         self.colormap = colormap
         self.contrast = contrast
         # With a key, running the command again updates the same layer in place instead of adding a new one.
         self.key = key
+        # Optional (min, max) of the whole dataset this image is a view of: the contrast sliders then reach it.
+        self.data_range = data_range
         # Physical size of one voxel along each axis, same order as data.shape (for example z, y, x in micrometers).
         self.scale = tuple(scale) if scale is not None else (1.0,) * self.data.ndim
 
@@ -388,6 +390,8 @@ def _pack_one(result, cid):
         meta = {"kind": result.kind, "name": result.name or cid.split(".")[-1], "shape": list(arr.shape)}
         if result.key:
             meta["key"] = str(result.key)
+        if getattr(result, "data_range", None) is not None:
+            meta["data_range"] = [float(result.data_range[0]), float(result.data_range[1])]
         if result.colormap:
             meta["colormap"] = result.colormap
         if result.contrast is not None:

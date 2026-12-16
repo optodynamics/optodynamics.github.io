@@ -47,10 +47,10 @@
     </div>
     <div id="axes" class="stack"></div>
     <div class="row">
-      <label><input type="checkbox" id="auto" checked> Auto contrast</label>
     </div>
     <div class="row">
       <button id="keep">Keep as new layer</button>
+      <button id="scan" title="Read the whole dataset once to find the largest and smallest value of this view over all slider positions, so the contrast sliders can reach them">Scan all frames</button>
       <button id="fpbtn">SPAD fingerprint</button>
     </div>
     <div id="status" class="muted" role="status"></div>
@@ -238,7 +238,7 @@
     const controls = {};
     axes.forEach((a, i) => { if (!display.includes(a.role)) controls[i] = a.role === 'index' ? { mode: 'index', index: a.index } : { mode: a.role }; });
     return { dataset: ds.path, axes: axes.map(a => a.name), display: idx, controls, steps: axes.map(a => a.step),
-      key, autocontrast: $('auto').checked };
+      key, autocontrast: true };   // a suggestion: the layer uses it only if its auto-contrast switch is on
   }
 
   // Live updates: at most one request in flight; slider moves while it runs collapse into one follow-up.
@@ -253,16 +253,28 @@
     try {
       const [, stats] = await webscope.commands.run('brighteyes-mcs.section', { file, view: v });
       const s = stats.value;
-      setStatus(`${s.shape.join(' × ')} · values ${s.min.toFixed(0)}–${s.max.toFixed(0)} · ${s.seconds} s${s.cached ? ' (cached)' : ''}`);
+      setStatus(`${s.shape.join(' × ')} · values ${s.min.toFixed(0)}–${s.max.toFixed(0)}` +
+        (s.full_range ? ` (all frames ${s.full_range[0].toFixed(0)}–${s.full_range[1].toFixed(0)})` : '') + ` · ${s.seconds} s${s.cached ? ' (cached)' : ''}`);
+      $('scan').hidden = !!s.full_range;
     } catch (err) { setStatus(err.message.split('\n')[0], true); }
     running = false;
     if (again) { again = false; update(); }
   }
-  $('auto').onchange = update;
   $('dataset').onchange = e => selectDataset(+e.target.value);
   $('keep').onclick = async () => {
     try { await webscope.commands.run('brighteyes-mcs.section', { file, view: view('snapshot-' + Date.now()) }); setStatus('Kept a copy as a new layer'); }
     catch (err) { setStatus(err.message.split('\n')[0], true); }
+  };
+
+  $('scan').onclick = async () => {
+    setStatus('Scanning all frames for the full value range (reads the whole dataset once)…');
+    $('scan').disabled = true;
+    try {
+      const [res] = await webscope.commands.run('brighteyes-mcs.scan_range', { file, view: view() });
+      setStatus(`Full range of this view: ${res.value.range[0].toFixed(0)}–${res.value.range[1].toFixed(0)} (${res.value.seconds} s)`);
+      await update();   // the view now carries the full range, so the contrast sliders reach it
+    } catch (err) { setStatus(err.message.split('\n')[0], true); }
+    $('scan').disabled = false;
   };
 
   $('fpbtn').onclick = async () => {

@@ -397,13 +397,14 @@ export async function runCommand(cid, params, ownerId, { quiet = false } = {}) {
       if (existing) {
         // Keyed results replace the data of the same layer, so a slider can drive one live view.
         const patch = { name: r.name, width, height, depth, data: r.data, scale: r.scale || twin?.scale || existing.scale };
-        if (r.contrast) patch.contrast = r.contrast;
+        if (r.contrast) patch.contrast = r.contrast;   // used only if the layer's auto-contrast switch is on
+        if (r.data_range) patch.dataRange = r.data_range;
         if (r.colormap) patch.colormap = r.colormap;
         L.updateLayer(existing.id, patch);
         r.layerId = existing.id;
       } else {
         const l = L.addLayer({ name: r.name, kind: r.kind, width, height, depth, data: r.data, scale: r.scale || twin?.scale,
-          colormap: r.colormap, contrast: r.contrast, owner, key });
+          colormap: r.colormap, contrast: r.contrast, dataRange: r.data_range, owner, key });
         r.layerId = l.id;
         if (!quiet) onResult({ kind: 'message', text: `${cmd.spec.title}: added layer "${r.name}" (${secs} s)` });
       }

@@ -39,6 +39,8 @@ BLOCK_BYTES = 64 * 1024 ** 2       # read the file in blocks of about this size
 _files: dict[str, h5py.File] = {}
 _cache: dict[tuple, np.ndarray] = {}
 _fingerprints: dict[tuple, np.ndarray] = {}
+_ranges: dict[tuple, tuple] = {}        # (file, dataset, display axes, reductions) -> (min, max) over all frames
+SCAN_BYTES = 64 * 1024 ** 2             # datasets up to this size are scanned for their full range automatically
 
 
 def _open(f: File) -> h5py.File:
@@ -313,15 +315,56 @@ def section(file: File, view: dict):
     spatial = names and all(names[a] in ("x", "y", "z") for a in display)
     # Physical proportions only when every displayed axis is spatial; mixed views (e.g. x × time) use voxels.
     scale = [steps[a] for a in display] if spatial else [1.0] * len(display)
+    # Full value range of this kind of view over every slider position, so the contrast sliders can reach the
+    # true maximum. Small datasets are scanned automatically; for large ones the panel offers "Scan all frames".
+    rkey = _range_key(file, view, display, reduce)
+    if rkey not in _ranges and ds.size * ds.dtype.itemsize <= SCAN_BYTES:
+        _ranges[rkey] = _scan_range(ds, reduce)
     contrast = None
     if view.get("autocontrast", True):
         lo, hi = np.percentile(arr.ravel()[:: max(1, arr.size // 200000)], [0.5, 99.8])
         contrast = (float(lo), float(hi) if hi > lo else float(lo) + 1.0)
     name = f"{file.name} · {_label(view, ds, display, index, reduce)}"
     image = Image(arr, name=name, scale=scale, contrast=contrast, colormap=view.get("colormap") or None,
-                  key=view.get("key", "view"))
+                  key=view.get("key", "view"), data_range=_ranges.get(rkey))
     return image, {"shape": list(arr.shape), "seconds": round(time.perf_counter() - t0, 3), "cached": cached,
-                   "min": float(arr.min()), "max": float(arr.max())}
+                   "min": float(arr.min()), "max": float(arr.max()), "full_range": _ranges.get(rkey)}
+
+
+def _range_key(file: File, view: dict, display, reduce) -> tuple:
+    return (file.path, view.get("dataset", "data"), tuple(sorted(display)), tuple(sorted(reduce)))
+
+
+def _scan_range(ds, reduce) -> tuple:
+    """(min, max) of the view's values over every slider position: reduce the whole dataset over the reduced
+    axes, block by block along the longest other axis, keeping only the running min and max."""
+    red = dict(reduce)
+    free = [a for a in range(ds.ndim) if a not in red and ds.shape[a] > 1]
+    if not free:
+        v = _read_reduced(ds, [slice(None)] * ds.ndim, reduce)
+        return float(v.min()), float(v.max())
+    it = max(free, key=lambda a: ds.shape[a])
+    n = ds.shape[it]
+    step = max(1, int(BLOCK_BYTES // (ds.size * ds.dtype.itemsize / n)))
+    lo, hi = math.inf, -math.inf
+    for s0 in range(0, n, step):
+        sel = [slice(None)] * ds.ndim
+        sel[it] = slice(s0, min(s0 + step, n))
+        part = _reduce_block(np.asarray(ds[tuple(sel)]), list(reduce))
+        lo, hi = min(lo, float(part.min())), max(hi, float(part.max()))
+    return lo, hi
+
+
+@command(title="Scan all frames", hidden=True)
+def scan_range(file: File, view: dict) -> dict:
+    """Find the full value range of the current kind of view over all slider positions (reads the whole dataset)."""
+    h = _open(file)
+    ds = h[view.get("dataset", "data")]
+    display, _, reduce = _parse(view, ds)
+    t0 = time.perf_counter()
+    key = _range_key(file, view, display, reduce)
+    _ranges[key] = _scan_range(ds, reduce)
+    return {"range": list(_ranges[key]), "seconds": round(time.perf_counter() - t0, 2)}
 
 
 @command(title="SPAD fingerprint", hidden=True)

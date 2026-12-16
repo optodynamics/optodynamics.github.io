@@ -86,18 +86,19 @@ function renderLayerList() {
 function renderProps() {
   const l = L.selected();
   if (!l) { propsBody.innerHTML = '<p class="muted">Select a layer.</p>'; return; }
+  propsLayerId = l.id;
   const [lo, hi] = l.range;
-  const step = (hi - lo) / 1000;
   propsBody.innerHTML = `
     <label class="field">Name<input type="text" id="p-name" value="${esc(l.name)}"></label>
     <label class="field"><span>Opacity <output id="o-op">${l.opacity.toFixed(2)}</output></span>
       <input type="range" id="p-op" min="0" max="1" step="0.01" value="${l.opacity}"></label>
     ${l.kind === 'image' ? `
-    <label class="field"><span>Contrast low <output id="o-lo">${fmt(l.contrast[0])}</output></span>
-      <input type="range" id="p-lo" min="${lo}" max="${hi}" step="${step}" value="${l.contrast[0]}"></label>
-    <label class="field"><span>Contrast high <output id="o-hi">${fmt(l.contrast[1])}</output></span>
-      <input type="range" id="p-hi" min="${lo}" max="${hi}" step="${step}" value="${l.contrast[1]}"></label>
+    <div class="field"><span><label for="p-lo">Contrast low</label><input type="number" class="cnum" id="n-lo" step="any" aria-label="Contrast low value"></span>
+      <input type="range" id="p-lo" min="0" max="${SLIDER}" step="1"></div>
+    <div class="field"><span><label for="p-hi">Contrast high</label><input type="number" class="cnum" id="n-hi" step="any" aria-label="Contrast high value"></span>
+      <input type="range" id="p-hi" min="0" max="${SLIDER}" step="1"></div>
     <div class="row"><button class="btn small" id="p-auto">Auto contrast</button><button class="btn small" id="p-full">Full range</button></div>
+    <label class="field switch"><input type="checkbox" id="p-autoc" ${l.autoContrast ? 'checked' : ''}> Auto-update contrast when the image changes</label>
     <div class="row">
       <label class="field" style="flex:1">Colormap<select class="input" id="p-cmap">${L.COLORMAPS.map(c => `<option value="${c}" ${c === l.colormap ? 'selected' : ''}>${L.CMAP_LABEL[c] || c}</option>`).join('')}</select></label>
       <label class="field" style="flex:1">Blending<select class="input" id="p-blend">${['additive', 'translucent'].map(b => `<option ${b === l.blending ? 'selected' : ''}>${b}</option>`).join('')}</select></label>
@@ -110,24 +111,53 @@ function renderProps() {
         <input type="range" id="p-density" min="0.1" max="10" step="0.1" value="${l.density}"></label>
     </div>` : ''}` : `<p class="muted">${countLabels(l)} objects</p>`}
     <p class="muted">${l.depth > 1 ? `${l.width} × ${l.height} × ${l.depth}` : `${l.width} × ${l.height}`} px
-      · voxel ${l.scale[2]} × ${l.scale[1]}${l.depth > 1 ? ` × ${l.scale[0]}` : ''} · values ${fmt(lo)} – ${fmt(hi)}
+      · voxel ${l.scale[2]} × ${l.scale[1]}${l.depth > 1 ? ` × ${l.scale[0]}` : ''} · values <span id="p-range">${fmt(lo)} – ${fmt(hi)}</span>
       ${l.source?.kind === 'ome-zarr' ? ` · OME-Zarr level ${l.source.level}${l.source.url ? ' (remote)' : ' (local)'}` : ''}${l.owner ? ` · made by ${esc(l.owner)}` : ''}</p>`;
   const on = (id, ev, fn) => propsBody.querySelector(id)?.addEventListener(ev, fn);
   on('#p-name', 'change', e => { L.updateLayer(l.id, { name: e.target.value }); renderLayerList(); });
   on('#p-op', 'input', e => { L.updateLayer(l.id, { opacity: +e.target.value }); $('#o-op').textContent = (+e.target.value).toFixed(2); });
+  // Sliders run over 0..SLIDER and map linearly onto the layer's range, so both ends are exactly reachable.
+  // The number fields take any value; one outside the range widens the range (and the sliders) to include it.
+  const span = () => { const [a, b] = l.range; return [a, b > a ? b : a + 1]; };
+  const toValue = v => { const [a, b] = span(); return v >= SLIDER ? b : v <= 0 ? a : a + (b - a) * v / SLIDER; };
   const setContrast = (a, b) => {
+    if (!(b > a)) return syncContrast(l);
+    if (a < l.range[0] || b > l.range[1]) L.updateLayer(l.id, { dataRange: [Math.min(a, l.range[0]), Math.max(b, l.range[1])] });
     L.updateLayer(l.id, { contrast: [a, b] });
-    $('#p-lo').value = a; $('#p-hi').value = b; $('#o-lo').textContent = fmt(a); $('#o-hi').textContent = fmt(b);
+    syncContrast(l);
   };
-  on('#p-lo', 'input', e => setContrast(Math.min(+e.target.value, l.contrast[1] - step), l.contrast[1]));
-  on('#p-hi', 'input', e => setContrast(l.contrast[0], Math.max(+e.target.value, l.contrast[0] + step)));
+  on('#p-lo', 'input', e => setContrast(Math.min(toValue(+e.target.value), l.contrast[1] - (span()[1] - span()[0]) / SLIDER), l.contrast[1]));
+  on('#p-hi', 'input', e => setContrast(l.contrast[0], Math.max(toValue(+e.target.value), l.contrast[0] + (span()[1] - span()[0]) / SLIDER)));
+  on('#n-lo', 'change', e => setContrast(+e.target.value, l.contrast[1]));
+  on('#n-hi', 'change', e => setContrast(l.contrast[0], +e.target.value));
   on('#p-auto', 'click', () => setContrast(...L.autoContrast(l.data)));
-  on('#p-full', 'click', () => setContrast(lo, hi));
+  on('#p-full', 'click', () => setContrast(...l.range));
+  on('#p-autoc', 'change', e => L.updateLayer(l.id, { autoContrast: e.target.checked }));
+  if (l.kind === 'image') syncContrast(l);
   on('#p-cmap', 'change', e => { L.updateLayer(l.id, { colormap: e.target.value }); renderLayerList(); });
   on('#p-blend', 'change', e => L.updateLayer(l.id, { blending: e.target.value }));
   on('#p-render', 'change', e => { L.updateLayer(l.id, { rendering: e.target.value }); propsBody.querySelector('#f-density').hidden = e.target.value !== 'translucent'; });
   on('#p-density', 'input', e => { L.updateLayer(l.id, { density: +e.target.value }); $('#o-den').textContent = e.target.value; });
 }
+const SLIDER = 10000;
+let propsLayerId = null;
+// Put the layer's contrast and range into the controls without rebuilding them (so a slider being dragged
+// keeps working while a plugin updates the image, e.g. during playback).
+function syncContrast(l) {
+  const lo = propsBody.querySelector('#p-lo');
+  if (!lo || propsLayerId !== l.id) return;
+  const [a, b] = l.range[1] > l.range[0] ? l.range : [l.range[0], l.range[0] + 1];
+  const pos = v => Math.round(Math.min(1, Math.max(0, (v - a) / (b - a))) * SLIDER);
+  lo.value = pos(l.contrast[0]);
+  propsBody.querySelector('#p-hi').value = pos(l.contrast[1]);
+  const nlo = propsBody.querySelector('#n-lo'), nhi = propsBody.querySelector('#n-hi');
+  if (document.activeElement !== nlo) nlo.value = +l.contrast[0].toPrecision(6);
+  if (document.activeElement !== nhi) nhi.value = +l.contrast[1].toPrecision(6);
+  propsBody.querySelector('#p-range').textContent = `${fmt(l.range[0])} – ${fmt(l.range[1])}`;
+  const name = propsBody.querySelector('#p-name');
+  if (name && document.activeElement !== name) name.value = l.name;
+}
+
 function countLabels(l) {
   if (l._count && l._count[0] === l.version) return l._count[1];
   const s = new Set();
@@ -419,7 +449,11 @@ async function boot() {
     const dataChanged = reason === 'update' && layer && seenVersion.get(layer.id) !== layer.version;
     if (layer) seenVersion.set(layer.id, layer.version);
     if (reason !== 'update' || dataChanged) { renderLayerList(); updateDims(); }
-    if (reason !== 'update' || (dataChanged && L.selected() === layer)) renderProps();
+    if (reason !== 'update') renderProps();
+    else if (dataChanged && L.selected() === layer) {
+      if (propsLayerId === layer.id && propsBody.querySelector('#p-lo')) syncContrast(layer);
+      else renderProps();
+    }
   });
   if (renderer) initViewer(renderer);
 

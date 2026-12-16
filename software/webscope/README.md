@@ -4,7 +4,8 @@ A napari-style microscopy viewer that runs entirely in the browser from a static
 
 - **Viewer:** a WebGL2 layer viewer for image and labels layers, with contrast, colormaps (gray, green, magenta, cyan, red, blue, viridis, inferno, red hot), additive blending, pan and zoom, and a pixel readout. It has a 2D slice view with a z slider and a 3D volume view.
 - **Data:** OME-Zarr (0.4 on Zarr v2 and 0.5 on Zarr v3) from a URL or a local folder, plus TIFF (multi-page TIFFs become z-stacks), PNG and JPEG.
-- **Plugins window:** the **Plugins** button in the toolbar opens a window. It shows installed and available plugins as tiles, each with install, uninstall or update buttons, plus a tile to install from any URL.
+- **Plugins window:** the **Plugins** button in the toolbar opens a window. It shows installed and available plugins as tiles, each with install, uninstall or update buttons, plus a tile to install from any URL. Its footer has **Close** on the left and **Export workspace** / **Import workspace** on the right.
+- **Contrast:** a layer's contrast keeps its absolute low and high values when its image changes, for example while you scroll through frames or play them in a plugin. Turn on **Auto-update contrast when the image changes** in Layer controls to have it re-estimated for every new image instead. The sliders cover the full value range of the data, not just the current frame: every frame shown so far, plus the full range a plugin reports. Both ends are exactly reachable, and the number fields take any value (a value outside the range widens it).
 - **Python plugins:** they run in [Pyodide](https://pyodide.org) inside a Web Worker. Packages are installed with `micropip`, from Pyodide's WebAssembly builds or from PyPI. Each command's form is generated from its Python function signature, in the style of magicgui.
 - **JavaScript plugins:** they run in sandboxed iframes and reach the app only through a permission-checked API. They can read layers and rearrange the layout.
 - **Persistence:** installed plugins (their pinned files), the layout, the layers and the last form inputs are kept in IndexedDB and restored on the next visit. Nothing is stored in cookies.
@@ -75,6 +76,8 @@ The view is one layer that updates in place as you move sliders. Each slider has
 - y × x is displayed and every other axis (repetition, z, time bin, channel) is a slider. Nothing is summed by default, so only one section is read from the file and the first image appears quickly. z and channel sliders start in the middle (the central SPAD element), the others at index 0. Sum, Max or Mean can be chosen per axis.
 - Pixel sizes come from metadata such as `range_x / nx` where present, and can be edited.
 - All file attributes are listed under *File metadata*.
+
+**Contrast range.** For datasets up to 64 MB, the plugin finds the full value range of the current kind of view over all slider positions, so the contrast sliders reach the true maximum. For larger files, **Scan all frames** does the same by reading the whole dataset once. Otherwise the range grows as you visit frames.
 
 **Speed.** Each update reads only what it shows: the displayed axes at the current slider positions, plus any axes you sum, max or average over. A sum over 25 channels therefore reads 25 values per pixel, whatever the file size. Only small datasets (up to 32 MB) are reduced as a whole and cached, which makes later slider moves instant. **SPAD fingerprint** is the exception: it reads the whole dataset by design.
 
@@ -199,6 +202,8 @@ A command can return:
 | `Table` | A table in the Results panel, with Copy CSV |
 | `str` | A log message |
 | `dict` | Returned to the caller as data, e.g. a plugin panel (not shown) |
+
+`Image(..., data_range=(lo, hi))` tells the viewer the value range of the whole dataset the image is a view of, so the contrast sliders can reach it.
 | A tuple of these | Several results |
 
 **3D data:** `image.data` has shape `(y, x)` or `(z, y, x)`. `image.scale` gives the physical voxel size in the same axis order, and `image.sigma(s)` turns an x/y sigma into per-axis sigmas for anisotropic stacks. Results can be 2D or 3D. A result on the same grid as an input inherits that input's scale, or you can set `scale=` yourself.
