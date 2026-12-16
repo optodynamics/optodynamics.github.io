@@ -207,6 +207,7 @@ async function buildForm(spec, pluginId) {
   wrap.innerHTML = `<h4>${esc(spec.title)}</h4>${spec.description ? `<div class="muted">${esc(spec.description)}</div>` : ''}`;
   const remembered = (await store.get('forms'))?.[spec.id] || formMemory[spec.id] || {};
   const getters = {};
+  const fields = {};
   const layerSelects = [];
   for (const p of spec.params) {
     const id = `f-${spec.id}-${p.name}`.replace(/[^\w-]/g, '_');
@@ -285,6 +286,7 @@ async function buildForm(spec, pluginId) {
     input.id = id;
     input.name = p.name;
     field.append(input);
+    fields[p.name] = field;
     wrap.append(field);
   }
   const fillLayerSelects = () => {
@@ -298,6 +300,15 @@ async function buildForm(spec, pluginId) {
     }
   };
   fillLayerSelects();
+  // show_if: a field is shown only while another field has one of the listed values.
+  const applyVisibility = () => {
+    for (const p of spec.params) {
+      if (!p.show_if) continue;
+      fields[p.name].hidden = !Object.entries(p.show_if).every(([k, v]) => (Array.isArray(v) ? v : [v]).includes(getters[k]?.()));
+    }
+  };
+  applyVisibility();
+  wrap.addEventListener('change', applyVisibility);
   L.bus.addEventListener('change', e => { if (e.detail.reason !== 'update' && e.detail.reason !== 'select') fillLayerSelects(); });
 
   const btn = document.createElement('button');
@@ -307,7 +318,7 @@ async function buildForm(spec, pluginId) {
   wrap.append(btn);
   wrap.addEventListener('submit', async e => {
     e.preventDefault();
-    const params = Object.fromEntries(Object.entries(getters).map(([k, g]) => [k, g()]));
+    const params = Object.fromEntries(Object.entries(getters).filter(([k]) => !fields[k].hidden).map(([k, g]) => [k, g()]));
     rememberForm(spec.id, Object.fromEntries(Object.entries(params).filter(([, v]) => typeof v !== 'object' && !(v instanceof Blob))));
     btn.disabled = true;
     btn.textContent = 'Running…';
@@ -328,13 +339,17 @@ export async function runCommand(cid, params, ownerId, { quiet = false } = {}) {
   const inputs = [];
   for (const p of cmd.spec.params) {
     const v = params[p.name];
+    // Fields that are hidden (show_if) or optional and left empty are not sent: Python gets their default.
+    if (v === undefined && (p.optional || p.show_if)) continue;
     if (p.type === 'image' || p.type === 'labels') {
       const layer = L.getLayer(v?.layer);
+      if (!layer && p.optional) continue;
       if (!layer) throw new Error(`Choose a ${p.type} layer for "${p.label}"`);
       layerArgs.push([p.name, layer.kind, layer.name, layer.depth > 1 ? [layer.depth, layer.height, layer.width] : [layer.height, layer.width], layer.data.slice(), layer.scale]);
       inputs.push(layer);
     } else if (p.type === 'dataset') {
       const id = typeof v === 'string' ? v : v?.dataset;
+      if (!id && p.optional) continue;
       if (!id) throw new Error(`"${p.label}": no dataset is open. Open a file in a plugin that publishes datasets (for example BrightEyes-MCS).`);
       plain[p.name] = id;
     } else if (p.type === 'file') {

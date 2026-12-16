@@ -10,8 +10,8 @@
     {
       "manifest": "ism-tools/plugin.json",
       "name": "ISM tools",
-      "version": "0.1.0",
-      "summary": "Adaptive pixel reassignment and mean arrival time on a whole acquisition opened in BrightEyes-MCS (Python)."
+      "version": "0.2.0",
+      "summary": "Adaptive pixel reassignment and mean arrival time, on a shared acquisition or a 3D layer (Python)."
     },
     {
       "manifest": "intensity-histogram/plugin.json",

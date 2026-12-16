@@ -19,11 +19,13 @@ import json
 import math
 import sys
 import traceback
+import types
 import typing
 
 import numpy as np
 
-__version__ = "0.4.0"  # bump when plugins gain new SDK features (0.3: File, dict, hidden, keyed layers; 0.4: datasets)
+__version__ = "0.5.0"  # bump when plugins gain new SDK features (0.3: File, dict, hidden, keyed layers; 0.4: datasets;
+                       # 0.5: optional parameters and show_if)
 
 __all__ = ["command", "Image", "Labels", "Table", "File", "Dataset", "publish", "unpublish", "datasets"]
 
@@ -243,6 +245,12 @@ def _param_spec(p: inspect.Parameter, hint) -> dict:
         for e in extras:
             if isinstance(e, dict):
                 meta.update(e)
+    # X | None (or Optional[X]): the field may be left empty, and the function then gets None.
+    if typing.get_origin(hint) in (typing.Union, types.UnionType):
+        args = [a for a in typing.get_args(hint) if a is not type(None)]
+        if len(args) == 1:
+            hint = args[0]
+            spec["optional"] = True
     if hint is File:
         spec["type"] = "file"
     elif hint is Dataset:
@@ -275,6 +283,10 @@ def command(title: str | None = None, description: str | None = None, hidden: bo
 
     ``hidden=True`` registers it without a form, for commands that a plugin's own UI panel calls.
     """
+    # Field options go in Annotated[...] as a dict: {"min", "max", "step"} for numbers, {"requires": [axes]}
+    # for datasets, {"label": "..."} to rename a field, and {"show_if": {"other_param": value or [values]}}
+    # to show a field only while another field has one of those values (hidden fields are passed as None,
+    # or their default).
     def decorate(fn):
         plugin = _current_plugin or "local"
         cid = f"{plugin}.{fn.__name__}"

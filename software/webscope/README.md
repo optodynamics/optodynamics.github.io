@@ -83,7 +83,12 @@ The view is one layer that updates in place as you move sliders. Each slider has
 
 Layers hold only what is on screen. To let a plugin work on a *whole* acquisition, another plugin can **publish** it as a shared dataset. A shared dataset is a lazily read array with axis names, voxel sizes and metadata, and nothing is copied. The BrightEyes-MCS plugin publishes every dataset of each file it opens. When you rename axes or edit pixel sizes in its panel, the shared dataset follows.
 
-`plugins/ism-tools` uses this. Its forms show a dataset picker, listing only the datasets that have the axes it needs:
+`plugins/ism-tools` uses this. Each of its commands has a **Source** choice:
+
+- **Shared dataset:** the whole acquisition. The picker lists only datasets with the axes the command needs.
+- **Layer:** a 3D layer whose depth axis plays the role of the detector elements (pixel reassignment) or the time bins (arrival time). For example, use a BrightEyes-MCS *3D volume* view with channel or time as Depth. For arrival time on a layer, enter the time per bin (1 means the result is in bins).
+
+The commands:
 
 - **Adaptive pixel reassignment** needs y, x and channel. It shifts each detector element's image onto the brightest element and sums them. You get the APR image, the plain confocal sum, and a table of shifts in pixels and physical units. The shifts come from cross-correlation. With *smooth shifts* (the default) they are fitted as a linear function of the element's position on the detector, weighted by counts, so dim corner elements don't add noise. Repetitions and time bins are summed, and one z plane is used.
 - **Mean arrival time (FLIM)** needs y, x and time. It computes the per-pixel average photon arrival time, summed over detector elements and repetitions, plus a photon-count image. With *subtract peak*, the arrival time of the brightest bin of the overall decay is subtracted, which approximates the lifetime for single-exponential decays with a short instrument response.
@@ -179,6 +184,8 @@ A command can return:
 | A tuple of these | Several results |
 
 **3D data:** `image.data` has shape `(y, x)` or `(z, y, x)`. `image.scale` gives the physical voxel size in the same axis order, and `image.sigma(s)` turns an x/y sigma into per-axis sigmas for anisotropic stacks. Results can be 2D or 3D. A result on the same grid as an input inherits that input's scale, or you can set `scale=` yourself.
+
+Fields can be optional (`Image | None = None`, an empty field passes `None`) and conditional: `Annotated[int, {"show_if": {"source": "layer"}}]` shows a field only while the `source` field is `"layer"`. Hidden fields are not sent, so the function gets their default. `{"label": "..."}` renames a field.
 
 `@command(hidden=True)` registers a command without a form, for plugins whose own panel calls it with `webscope.commands.run(...)`. A plugin may always run its own commands; running other plugins' commands needs the `commands` permission. `Image(..., key="view")` makes repeated runs update the same layer in place instead of adding new ones, which is how slider-driven views work.
 
