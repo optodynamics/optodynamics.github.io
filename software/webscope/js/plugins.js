@@ -208,6 +208,7 @@ async function buildForm(spec, pluginId) {
   const remembered = (await store.get('forms'))?.[spec.id] || formMemory[spec.id] || {};
   const getters = {};
   const fields = {};
+  const axisSelects = [];
   const layerSelects = [];
   for (const p of spec.params) {
     const id = `f-${spec.id}-${p.name}`.replace(/[^\w-]/g, '_');
@@ -231,6 +232,12 @@ async function buildForm(spec, pluginId) {
       input.checked = !!init;
       field.style.cssText = 'display:flex;gap:8px;align-items:center;color:var(--ink)';
       getters[p.name] = () => input.checked;
+    } else if (p.type === 'str' && p.axis_of) {
+      // A menu of the axes of the dataset chosen in another field (axis_of), minus any excluded names.
+      input = document.createElement('select');
+      input.className = 'input';
+      axisSelects.push({ p, input });
+      getters[p.name] = () => input.value;
     } else if (p.type === 'choice') {
       input = document.createElement('select');
       input.className = 'input';
@@ -307,6 +314,24 @@ async function buildForm(spec, pluginId) {
       fields[p.name].hidden = !Object.entries(p.show_if).every(([k, v]) => (Array.isArray(v) ? v : [v]).includes(getters[k]?.()));
     }
   };
+  const fillAxisSelects = () => {
+    for (const { p, input } of axisSelects) {
+      const prev = input.value;
+      const id = getters[p.axis_of]?.()?.dataset;
+      const d = datasetList.find(x => x.id === id);
+      const skip = (p.exclude || []).map(a => a.toLowerCase());
+      const axes = d ? d.axes.filter(a => !skip.includes(a.toLowerCase())) : [];
+      input.innerHTML = axes.length ? axes.map(a => `<option value="${esc(a)}">${esc(a)} (${d.shape[d.axes.indexOf(a)]})</option>`).join('')
+        : '<option value="">Choose a dataset first</option>';
+      const want = [prev, remembered[p.name], p.default].find(v => v && axes.includes(v));
+      if (want) input.value = want;
+    }
+  };
+  if (axisSelects.length) {
+    fillAxisSelects();
+    datasetBus.addEventListener('change', fillAxisSelects);
+    wrap.addEventListener('change', e => { if (axisSelects.some(a => e.target.name === a.p.axis_of)) fillAxisSelects(); });
+  }
   applyVisibility();
   wrap.addEventListener('change', applyVisibility);
   L.bus.addEventListener('change', e => { if (e.detail.reason !== 'update' && e.detail.reason !== 'select') fillLayerSelects(); });

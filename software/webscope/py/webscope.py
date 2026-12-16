@@ -24,8 +24,8 @@ import typing
 
 import numpy as np
 
-__version__ = "0.5.0"  # bump when plugins gain new SDK features (0.3: File, dict, hidden, keyed layers; 0.4: datasets;
-                       # 0.5: optional parameters and show_if)
+__version__ = "0.6.0"  # bump when plugins gain new SDK features (0.3: File, dict, hidden, keyed layers; 0.4: datasets;
+                       # 0.5: optional parameters and show_if; 0.6: axis menus with axis_of)
 
 __all__ = ["command", "Image", "Labels", "Table", "File", "Dataset", "publish", "unpublish", "datasets"]
 
@@ -284,7 +284,8 @@ def command(title: str | None = None, description: str | None = None, hidden: bo
     ``hidden=True`` registers it without a form, for commands that a plugin's own UI panel calls.
     """
     # Field options go in Annotated[...] as a dict: {"min", "max", "step"} for numbers, {"requires": [axes]}
-    # for datasets, {"label": "..."} to rename a field, and {"show_if": {"other_param": value or [values]}}
+    # for datasets, {"axis_of": "dataset_param", "exclude": [axes]} on a str to pick one of that dataset's axes,
+    # {"label": "..."} to rename a field, and {"show_if": {"other_param": value or [values]}}
     # to show a field only while another field has one of those values (hidden fields are passed as None,
     # or their default).
     def decorate(fn):

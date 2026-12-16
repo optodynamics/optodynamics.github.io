@@ -1,0 +1,18 @@
+{
+  "id": "adaptive-pixel-reassignment",
+  "name": "Adaptive pixel reassignment",
+  "version": "1.0.0",
+  "description": "Adaptive pixel reassignment (APR) for image scanning microscopy: over a detector axis you choose, on a shared dataset (for example from BrightEyes-MCS) or on a 3D layer. Returns the sum before APR and the APR image. Needs only numpy.",
+  "author": "Webscope examples",
+  "engine": "0.1",
+  "python": {
+    "packages": [],
+    "sources": [
+      "apr.py"
+    ],
+    "module": "apr",
+    "dock": "right",
+    "sdk": "0.6.0"
+  },
+  "permissions": []
+}

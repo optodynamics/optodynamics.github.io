@@ -8,10 +8,10 @@
       "summary": "Open ISM .h5 files from BrightEyes-MCS; browse any axes with sliders in 2D or 3D, with optional sums and projections (Python + panel)."
     },
     {
-      "manifest": "ism-tools/plugin.json",
-      "name": "ISM tools",
-      "version": "0.2.0",
-      "summary": "Adaptive pixel reassignment and mean arrival time, on a shared acquisition or a 3D layer (Python)."
+      "manifest": "adaptive-pixel-reassignment/plugin.json",
+      "name": "Adaptive pixel reassignment",
+      "version": "1.0.0",
+      "summary": "APR for image scanning microscopy over a detector axis you choose, on a shared dataset or a 3D layer (Python)."
     },
     {
       "manifest": "intensity-histogram/plugin.json",
