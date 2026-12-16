@@ -12,4 +12,4 @@ layout: archive
 ---
 
 
-<p>Basic microscopy image analyzer in the browser: <a href="../../software/webscope/">WebScope</a>.</p>
+<p>Basic microscopy image analyzer in the browser: <a href="../../software/webscope/index.html">WebScope</a>.</p>
