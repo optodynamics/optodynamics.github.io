@@ -98,6 +98,10 @@ void main() { gl_Position = u_mvp * vec4(a_pos * u_box, 1.0); }`;
 const LINE_FS = `#version 300 es
 precision highp float; out vec4 o; void main() { o = vec4(0.56, 0.48, 0.66, 1.0); }`;
 
+// Data (x, y, z) -> camera world frame (x, -y, z): z vertical, mirrored y so the top view matches the 2D view.
+const toWorld3 = p => [p[0], -p[1], p[2]];
+const MIRROR_Y = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
 const CMAP_INDEX = { gray: 0, green: 1, magenta: 2, cyan: 3, red: 4, blue: 5, hot: 7 };
 LUT_NAMES.forEach((n, i) => { CMAP_INDEX[n] = 100 + i; });
 
@@ -271,7 +275,8 @@ export class Renderer {
       this.view = { zoom, x: (cw - ew * zoom) / 2, y: (ch - eh * zoom) / 2 };
     } else {
       const diag = Math.hypot(ew, eh, ed);
-      this.cam = { az: 0.5, el: 0.45, dist: diag * 1.9, target: [ew / 2, eh / 2, ed / 2] };
+      // Start in front of the stack (the bottom edge of the 2D image), slightly above and to the side.
+      this.cam = { az: -0.45, el: 0.5, dist: diag * 1.9, target: toWorld3([ew / 2, eh / 2, ed / 2]) };
     }
     this.request();
   }
@@ -301,15 +306,17 @@ export class Renderer {
   }
   toWorld(px, py) { return [(px - this.view.x) / this.view.zoom, (py - this.view.y) / this.view.zoom]; }
 
-  // Turntable camera. Image y points down, so "up" on screen is -y.
+  // Turntable camera around the vertical axis. The camera works in a "world" frame where z (the layers' depth
+  // axis) points up; toWorld3 maps data (x, y, z) into it by mirroring y, so that looking down from above
+  // shows x to the right and y downwards, exactly like the 2D view. cam.target is in world coordinates.
   _eye() {
     const { az, el, dist, target } = this.cam;
-    return [target[0] + dist * Math.cos(el) * Math.sin(az), target[1] - dist * Math.sin(el), target[2] - dist * Math.cos(el) * Math.cos(az)];
+    return [target[0] + dist * Math.cos(el) * Math.sin(az), target[1] - dist * Math.cos(el) * Math.cos(az), target[2] + dist * Math.sin(el)];
   }
   _camBasis() {
     const eye = this._eye(), t = this.cam.target;
     const f = [t[0] - eye[0], t[1] - eye[1], t[2] - eye[2]].map(v => v / this.cam.dist);
-    const upW = [0, -1, 0];
+    const upW = [0, 0, 1];
     let right = [f[1] * upW[2] - f[2] * upW[1], f[2] * upW[0] - f[0] * upW[2], f[0] * upW[1] - f[1] * upW[0]];
     const rl = Math.hypot(...right) || 1; right = right.map(v => v / rl);
     const up = [right[1] * f[2] - right[2] * f[1], right[2] * f[0] - right[0] * f[2], right[0] * f[1] - right[1] * f[0]];
@@ -437,9 +444,11 @@ export class Renderer {
     } else {
       const [ew, eh, ed] = this.extent();
       const diag = Math.hypot(ew, eh, ed);
-      const eye = this._eye();
+      const eyeW = this._eye();
+      const eye = toWorld3(eyeW);            // camera position in data coordinates (the mirror is its own inverse)
       const proj = M.perspective(0.6, cw / ch, Math.max(diag * 1e-3, this.cam.dist - diag * 2), this.cam.dist + diag * 2);
-      const vp = M.mul(proj, M.lookAt(eye, this.cam.target, [0, -1, 0]));
+      // vp maps data coordinates to clip space: mirror y into the world frame, then view (z up) and project.
+      const vp = M.mul(proj, M.mul(M.lookAt(eyeW, this.cam.target, [0, 0, 1]), MIRROR_Y));
       const invVP = M.invert(vp);
 
       gl.useProgram(this.line.p);

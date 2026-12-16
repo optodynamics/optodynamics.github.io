@@ -52,7 +52,8 @@ Switch with the **2D / 3D** buttons. In 3D:
 
 - **Volumes** are ray-marched on the GPU. Each image layer can use **Max intensity** (MIP) or **Translucent**, which has a density control. Labels show their first visible surface, shaded by depth.
 - **2D layers** lie flat at z = 0.
-- **Navigation:** drag to rotate, shift-drag or right-drag to pan, scroll to zoom, double-click to reset.
+- **Orientation:** a layer's depth axis (z) is vertical, so a stack stands upright with its x–y plane like a sheet on a table. Seen from straight above it matches the 2D view (x to the right, y down). The default view is from the front, slightly above and to the left. In the BrightEyes-MCS panel, whichever axis you set as **Depth** is drawn vertically.
+- **Navigation:** drag to rotate (a turntable around the vertical axis; the side facing you follows the pointer), shift-drag or right-drag to pan, scroll to zoom, double-click to reset.
 
 In 2D, the z slider (or the arrow keys) steps through the slices.
 
