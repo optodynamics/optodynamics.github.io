@@ -8,8 +8,26 @@ author_profile: true
 
 <div class="grid">
   <div class="wrapper">
-    {% for post in site.software %}
-      {% include archive-single-proj.html type="grid" %}
-    {% endfor %}
+    <div class="grid__item">
+      <article class="archive__item" itemscope itemtype="https://schema.org/CreativeWork">
+        <div class="archive__item-teaser">
+          <img style="object-fit: contain;" src="https://optodynamics.github.io/images/fcs/fcs_sketch.png" alt="">
+        </div>
+        <h2 class="archive__item-title" itemprop="headline" style="text-align: center;">
+          <a href="https://optodynamics.github.io/software/webFFS/">WebFFS</a>
+        </h2>
+      </article>
+    </div>
+
+    <div class="grid__item">
+      <article class="archive__item" itemscope itemtype="https://schema.org/CreativeWork">
+        <div class="archive__item-teaser">
+          <img style="object-fit: contain;" src="https://optodynamics.github.io/images/fcs/fcs_sketch.png" alt="">
+        </div>
+        <h2 class="archive__item-title" itemprop="headline" style="text-align: center;">
+          <a href="https://optodynamics.github.io/software/webscope/">WebScope</a>
+        </h2>
+      </article>
+    </div>
   </div>
 </div>
