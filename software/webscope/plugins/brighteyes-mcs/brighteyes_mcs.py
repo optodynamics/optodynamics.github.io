@@ -33,6 +33,7 @@ DEFAULT_AXES = {
     1: ["x"],
 }
 CACHE_BYTES = 384 * 1024 ** 2      # largest reduced array kept for fast slider moves
+FULL_REDUCE_BYTES = 32 * 1024 ** 2 # only datasets up to this size are reduced as a whole and cached
 BLOCK_BYTES = 64 * 1024 ** 2       # read the file in blocks of about this size
 
 _files: dict[str, h5py.File] = {}
@@ -241,12 +242,15 @@ def _section_array(file: File, view: dict):
     display, index, reduce = _parse(view, ds)
     cached = False
     if reduce:
-        # Reduce the whole dataset once over the reduced axes and cache it, so moving index sliders is instant.
+        # Normally read only what this view needs: the fixed slider indices, the displayed axes and the axes
+        # being reduced. For a sum over 25 channels that is 25 values per pixel, whatever the file size.
+        # Reducing the whole dataset once (so later slider moves are instant) is done only for small
+        # datasets: for a large file it means reading every byte just to show one image.
         kept_shape = [ds.shape[a] for a in range(ds.ndim) if a not in dict(reduce)]
         key = (file.path, path, tuple(sorted(reduce)))
         if key in _cache:
             full, cached = _cache[key], True
-        elif math.prod(kept_shape) * 4 <= CACHE_BYTES:
+        elif ds.size * ds.dtype.itemsize <= FULL_REDUCE_BYTES and math.prod(kept_shape) * 4 <= CACHE_BYTES:
             full = _read_reduced(ds, [slice(None)] * ds.ndim, reduce)
             _cache.clear()  # keep one reduction per session to bound memory
             _cache[key] = full
