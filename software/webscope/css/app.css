@@ -144,3 +144,22 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; ma
   #dock-bottom .panel > .body { max-height: none; }
   #dock-bottom { flex-direction: column; }
 }
+
+/* Plugins window: square tiles, as many per row as fit (4–5 at the default width) */
+#plugins-dlg { width: min(1060px, 94vw); max-width: none; max-height: 88vh; }
+#plugins-dlg h3 { font-size: 15px; color: var(--muted); margin: 18px 0 10px; }
+#plugins-dlg h3:first-of-type { margin-top: 4px; }
+.ptiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(178px, 1fr)); gap: 12px; }
+.ptile { aspect-ratio: 1; display: flex; flex-direction: column; gap: 6px; padding: 14px; min-width: 0;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.ptile header { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.ptile h4 { margin: 0; font: 600 15px/1.25 "Inter Tight", Inter, sans-serif;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.ptile > * { flex-shrink: 0; }
+.ptile .from { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ptile p { margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--ink); opacity: .85;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.ptile .actions { margin-top: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.ptile.url { border-style: dashed; }
+.ptile.url input { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 14px; }
+#plugins-status { margin-top: 12px; min-height: 1.4em; }

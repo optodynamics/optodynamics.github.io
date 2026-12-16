@@ -4,6 +4,7 @@ A napari-style microscopy viewer that runs entirely in the browser from a static
 
 - **Viewer:** a WebGL2 layer viewer for image and labels layers, with contrast, colormaps (gray, green, magenta, cyan, red, blue, viridis, inferno, red hot), additive blending, pan and zoom, and a pixel readout. It has a 2D slice view with a z slider and a 3D volume view.
 - **Data:** OME-Zarr (0.4 on Zarr v2 and 0.5 on Zarr v3) from a URL or a local folder, plus TIFF (multi-page TIFFs become z-stacks), PNG and JPEG.
+- **Plugins window:** the **Plugins** button in the toolbar opens a window. It shows installed and available plugins as tiles, each with install, uninstall or update buttons, plus a tile to install from any URL.
 - **Python plugins:** they run in [Pyodide](https://pyodide.org) inside a Web Worker. Packages are installed with `micropip`, from Pyodide's WebAssembly builds or from PyPI. Each command's form is generated from its Python function signature, in the style of magicgui.
 - **JavaScript plugins:** they run in sandboxed iframes and reach the app only through a permission-checked API. They can read layers and rearrange the layout.
 - **Persistence:** installed plugins (their pinned files), the layout, the layers and the last form inputs are kept in IndexedDB and restored on the next visit. Nothing is stored in cookies.

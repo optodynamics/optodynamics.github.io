@@ -136,57 +136,99 @@ function countLabels(l) {
   return s.size;
 }
 
-// ------------------------------------------------------------------ plugin manager panel
-let pluginsBody, registry = null;
+// ------------------------------------------------------------------ plugins window
+// Opened from the toolbar. Installed plugins and the registry's other plugins are shown as square tiles;
+// the last tile installs from any URL.
+let registry = null;
 const REGISTRY_URL = new URL('../plugins/registry.json', import.meta.url).href;
+const pluginsDlg = () => $('#plugins-dlg');
+const setPluginStatus = (text, error = false) => {
+  const el = $('#plugins-status');
+  el.textContent = text;
+  el.style.color = error ? 'var(--danger)' : '';
+};
+
+// Where a plugin comes from, in words: this site, a GitHub repo (via jsDelivr) or another web address.
+function whereFrom(url) {
+  try {
+    const u = new URL(url);
+    const path = u.pathname.replace(/\/plugin\.json$/, '');
+    if (u.origin === location.origin) return `This site · ${path.split('/').filter(Boolean).slice(-2).join('/')}`;
+    const gh = u.host === 'cdn.jsdelivr.net' && path.match(/^\/gh\/([^/]+)\/([^/@]+)(@[^/]+)?(\/.*)?$/);
+    if (gh) return `GitHub · ${gh[1]}/${gh[2]}${gh[3] || ''}${gh[4] || ''}`;
+    return u.host + path;
+  } catch { return url; }
+}
+
+function tile({ name, version, from, text, buttons }) {
+  return `<article class="ptile">
+    <header><h4>${esc(name)}</h4>${version ? `<span class="tag">${esc(version)}</span>` : ''}</header>
+    <div class="from" title="${esc(from)}">${esc(from)}</div>
+    ${text ? `<p title="${esc(text)}">${esc(text)}</p>` : ''}
+    <div class="actions">${buttons}</div>
+  </article>`;
+}
 
 async function renderPlugins() {
   if (!registry) {
     try { registry = await (await fetch(REGISTRY_URL, { cache: 'no-cache' })).json(); } catch { registry = { plugins: [] }; }
   }
   const inst = plugins.listInstalled();
-  const host = u => { try { return new URL(u).host || 'this site'; } catch { return u; } };
-  pluginsBody.innerHTML = `
-    <div><b>Installed</b></div>
-    ${inst.length ? inst.map(r => `<div class="plugin-card">
-        <div class="top"><b>${esc(r.manifest.name)}</b><span class="tag">${esc(r.manifest.version)}</span></div>
-        <div class="muted">${esc(host(r.manifestUrl))}${(r.manifest.permissions || []).map(p => ` · ${esc(p)}`).join('')}</div>
-        <div class="row"><button class="btn small" data-uninstall="${esc(r.manifest.id)}">Uninstall</button></div>
-      </div>`).join('') : '<p class="muted">Nothing yet. Install one below; it will come back on your next visit.</p>'}
-    <div><b>Example registry</b></div>
-    ${registry.plugins.map(p => {
-      const id = p.manifest.split('/')[0];
-      const have = inst.find(r => r.manifest.id === id);
-      const update = have && p.version && have.manifest.version !== p.version;
-      const label = !have ? 'Install' : update ? `Update to ${esc(p.version)}` : 'Installed';
-      return `<div class="plugin-card"><div class="top"><b>${esc(p.name)}</b>${p.version ? `<span class="tag">${esc(p.version)}</span>` : ''}</div><div class="muted">${esc(p.summary)}</div>
-        <div class="row"><button class="btn small ${!have || update ? 'primary' : ''}" data-install="${esc(new URL(p.manifest, REGISTRY_URL).href)}" ${have && !update ? 'disabled' : ''}>
-        ${label}</button></div></div>`;
-    }).join('')}
-    <form id="install-url" class="field">
-      <b style="color:var(--ink)">Install from a URL</b>
-      <input type="text" id="plugin-url" placeholder="gh:user/repo@v1.0.0/my-plugin" aria-label="Plugin URL">
-      <span class="muted">A GitHub repo (gh:user/repo@tag/folder or a github.com link) or any URL to a plugin.json served with CORS.</span>
-      <button class="btn" type="submit">Install</button>
+  const regFor = id => registry.plugins.find(p => p.manifest.split('/')[0] === id);
+  const installedTiles = inst.map(r => {
+    const reg = regFor(r.manifest.id);
+    const update = reg?.version && reg.version !== r.manifest.version;
+    return tile({
+      name: r.manifest.name, version: r.manifest.version, from: whereFrom(r.manifestUrl), text: r.manifest.description,
+      buttons: (update ? `<button type="button" class="btn small primary" data-install="${esc(new URL(reg.manifest, REGISTRY_URL).href)}">Update to ${esc(reg.version)}</button>` : '') +
+        `<button type="button" class="btn small" data-uninstall="${esc(r.manifest.id)}" data-name="${esc(r.manifest.name)}">Uninstall</button>`,
+    });
+  });
+  const availableTiles = registry.plugins.filter(p => !inst.some(r => r.manifest.id === p.manifest.split('/')[0])).map(p => {
+    const url = new URL(p.manifest, REGISTRY_URL).href;
+    return tile({ name: p.name, version: p.version, from: whereFrom(url), text: p.summary,
+      buttons: `<button type="button" class="btn small primary" data-install="${esc(url)}">Install</button>` });
+  });
+  $('#plugins-installed').innerHTML = installedTiles.join('') ||
+    '<p class="muted">No plugins installed yet. Installed plugins come back automatically on your next visit.</p>';
+  $('#plugins-available').innerHTML = availableTiles.join('') + `
+    <form class="ptile url" id="install-url">
+      <header><h4>Install from URL</h4></header>
+      <input type="text" id="plugin-url" placeholder="gh:user/repo@v1.0.0/folder" aria-label="Plugin URL">
+      <p title="A GitHub repo (gh:user/repo@tag/folder or a github.com link) or any URL of a plugin.json served with CORS.">A GitHub repo (gh:user/repo@tag/folder), a github.com link, or a URL of a plugin.json</p>
+      <div class="actions"><button class="btn small primary" type="submit">Install</button></div>
     </form>`;
-  pluginsBody.querySelectorAll('[data-install]').forEach(b => (b.onclick = () => doInstall(b.dataset.install)));
-  pluginsBody.querySelectorAll('[data-uninstall]').forEach(b => (b.onclick = async () => {
+  const dlg = pluginsDlg();
+  dlg.querySelectorAll('[data-install]').forEach(b => (b.onclick = () => doInstall(b.dataset.install, b)));
+  dlg.querySelectorAll('[data-uninstall]').forEach(b => (b.onclick = async () => {
+    b.disabled = true;
     await plugins.uninstall(b.dataset.uninstall);
-    log(`Uninstalled ${b.dataset.uninstall}`);
+    log(`Uninstalled ${b.dataset.name}`);
+    setPluginStatus(`Uninstalled ${b.dataset.name}`);
   }));
-  pluginsBody.querySelector('#install-url').onsubmit = e => {
+  $('#install-url').onsubmit = e => {
     e.preventDefault();
-    const v = pluginsBody.querySelector('#plugin-url').value.trim();
-    if (v) doInstall(v);
+    const v = $('#plugin-url').value.trim();
+    if (v) doInstall(v, e.submitter);
+    else setPluginStatus('Enter the URL of a plugin first', true);
   };
 }
 
-async function doInstall(url) {
+async function doInstall(url, button) {
+  const label = button?.textContent;
+  if (button) { button.disabled = true; button.textContent = 'Installing…'; }
+  setPluginStatus('Installing… Python plugins load Python and their packages the first time, which takes a few seconds.');
   try {
     const rec = await plugins.install(url);
-    if (rec) log(`Installed ${rec.manifest.name} ${rec.manifest.version}`);
+    if (rec) {
+      log(`Installed ${rec.manifest.name} ${rec.manifest.version}`);
+      setPluginStatus(`Installed ${rec.manifest.name} ${rec.manifest.version}`);
+    } else setPluginStatus('');
   } catch (err) {
     log(`Install failed: ${err.message}`, true);
+    setPluginStatus(`Install failed: ${err.message}`, true);
+  } finally {
+    if (button?.isConnected) { button.disabled = false; button.textContent = label; }
   }
 }
 
@@ -362,7 +404,6 @@ async function boot() {
   await layout.initLayout();
   layersBody = layout.addPanel({ id: 'layers', title: 'Layers', dock: 'left' }).body;
   propsBody = layout.addPanel({ id: 'layer-props', title: 'Layer controls', dock: 'left' }).body;
-  pluginsBody = layout.addPanel({ id: 'plugins', title: 'Plugins', dock: 'right' }).body;
   resultsBody = layout.addPanel({ id: 'results', title: 'Results', dock: 'bottom' }).body;
   resultsBody.innerHTML = '<div class="tables"></div><div class="log"></div>';
 
@@ -417,6 +458,15 @@ async function boot() {
   });
   $('#btn-zarr').onclick = () => zarrUI.open();
   $('#btn-fit').onclick = () => renderer?.fit();
+  $('#btn-plugins').onclick = () => {
+    registry = null; // re-read the registry each time, so newly published versions show up
+    setPluginStatus('');
+    renderPlugins();
+    pluginsDlg().showModal();
+  };
+  $('#plugins-close').onclick = () => pluginsDlg().close();
+  // Clicking the dimmed backdrop (outside the window) closes it too.
+  pluginsDlg().addEventListener('click', e => { if (e.target === pluginsDlg()) pluginsDlg().close(); });
   $('#btn-reset').onclick = async () => {
     if (!confirm('Remove all layers, plugins and layout settings from this browser?')) return;
     await store.clearAll();
