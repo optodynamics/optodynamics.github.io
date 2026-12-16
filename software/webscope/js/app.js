@@ -142,7 +142,7 @@ const REGISTRY_URL = new URL('../plugins/registry.json', import.meta.url).href;
 
 async function renderPlugins() {
   if (!registry) {
-    try { registry = await (await fetch(REGISTRY_URL)).json(); } catch { registry = { plugins: [] }; }
+    try { registry = await (await fetch(REGISTRY_URL, { cache: 'no-cache' })).json(); } catch { registry = { plugins: [] }; }
   }
   const inst = plugins.listInstalled();
   const host = u => { try { return new URL(u).host || 'this site'; } catch { return u; } };

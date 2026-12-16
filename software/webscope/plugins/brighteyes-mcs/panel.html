@@ -48,10 +48,6 @@
     <div id="axes" class="stack"></div>
     <div class="row">
       <label><input type="checkbox" id="auto" checked> Auto contrast</label>
-      <select id="cmap" aria-label="Colormap">
-        <option value="">Keep colormap</option><option>gray</option><option value="hot">red hot</option><option>viridis</option><option>inferno</option><option>green</option>
-        <option>magenta</option><option>cyan</option><option>red</option><option>blue</option>
-      </select>
     </div>
     <div class="row">
       <button id="keep">Keep as new layer</button>
@@ -242,7 +238,7 @@
     const controls = {};
     axes.forEach((a, i) => { if (!display.includes(a.role)) controls[i] = a.role === 'index' ? { mode: 'index', index: a.index } : { mode: a.role }; });
     return { dataset: ds.path, axes: axes.map(a => a.name), display: idx, controls, steps: axes.map(a => a.step),
-      key, autocontrast: $('auto').checked, colormap: $('cmap').value || null };
+      key, autocontrast: $('auto').checked };
   }
 
   // Live updates: at most one request in flight; slider moves while it runs collapse into one follow-up.
@@ -263,7 +259,6 @@
     if (again) { again = false; update(); }
   }
   $('auto').onchange = update;
-  $('cmap').onchange = update;
   $('dataset').onchange = e => selectDataset(+e.target.value);
   $('keep').onclick = async () => {
     try { await webscope.commands.run('brighteyes-mcs.section', { file, view: view('snapshot-' + Date.now()) }); setStatus('Kept a copy as a new layer'); }

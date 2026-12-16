@@ -6,7 +6,22 @@
 <title>Webscope – browser microscopy viewer</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@300;500&display=swap">
-<link rel="stylesheet" href="css/app.css">
+<script>
+  // Release version. Change it whenever you deploy: every app file below is requested with ?v=<version>, so
+  // browsers fetch the new code at once instead of reusing a cached copy (GitHub Pages lets them cache for 10 minutes).
+  const WEBSCOPE_VERSION = '2026.12.16-1';
+  window.WEBSCOPE_VERSION = WEBSCOPE_VERSION;
+  const modules = ['app', 'layers', 'layout', 'plugins', 'python', 'renderer', 'io', 'omezarr', 'zarr-ui', 'store', 'colormaps', 'vendor/zarrita/zarrita'];
+  // An import map rewrites every module import (static and dynamic) to its versioned URL.
+  const map = document.createElement('script');
+  map.type = 'importmap';
+  map.textContent = JSON.stringify({ imports: Object.fromEntries(modules.map(m => [`./js/${m}.js`, `./js/${m}.js?v=${WEBSCOPE_VERSION}`])) });
+  document.currentScript.after(map);
+  const css = document.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = `css/app.css?v=${WEBSCOPE_VERSION}`;
+  document.head.append(css);
+</script>
 </head>
 <body>
 <div id="app">
@@ -88,6 +103,6 @@
   </form>
 </dialog>
 
-<script type="module" src="js/app.js"></script>
+<script type="module">import './js/app.js';</script>
 </body>
 </html>

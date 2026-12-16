@@ -2,7 +2,7 @@
 
 A napari-style microscopy viewer that runs entirely in the browser from a static site. There is no server and nothing to install.
 
-- **Viewer:** a WebGL2 layer viewer for image and labels layers, with contrast, colormaps, additive blending, pan and zoom, and a pixel readout. It has a 2D slice view with a z slider and a 3D volume view.
+- **Viewer:** a WebGL2 layer viewer for image and labels layers, with contrast, colormaps (gray, green, magenta, cyan, red, blue, viridis, inferno, red hot), additive blending, pan and zoom, and a pixel readout. It has a 2D slice view with a z slider and a 3D volume view.
 - **Data:** OME-Zarr (0.4 on Zarr v2 and 0.5 on Zarr v3) from a URL or a local folder, plus TIFF (multi-page TIFFs become z-stacks), PNG and JPEG.
 - **Python plugins:** they run in [Pyodide](https://pyodide.org) inside a Web Worker. Packages are installed with `micropip`, from Pyodide's WebAssembly builds or from PyPI. Each command's form is generated from its Python function signature, in the style of magicgui.
 - **JavaScript plugins:** they run in sandboxed iframes and reach the app only through a permission-checked API. They can read layers and rearrange the layout.
@@ -23,6 +23,8 @@ python -m http.server 8000      # then open http://localhost:8000
 3. The site appears at `https://<user>.github.io/<repo>/`.
 
 There is no build step. Pyodide, geotiff.js and the fonts load from public CDNs.
+
+**Updating a deployed site:** change `WEBSCOPE_VERSION` at the top of `index.html` (any new string, e.g. `2026.12.17-1`) every time you push new code. Every script, stylesheet and worker is requested with that version, so visitors get the new files at once instead of a cached copy. GitHub Pages lets browsers keep files for 10 minutes, and that includes `index.html` itself, so right after a push you may still need one reload.
 
 ## OME-Zarr
 
@@ -89,7 +91,7 @@ The view is one layer that updates in place as you move sliders. Each slider has
 | `js/python.js`, `js/worker.js` | Pyodide in a Web Worker, loaded only when the first Python plugin needs it |
 | `js/store.js` | IndexedDB key-value store, with an in-memory fallback |
 | `py/webscope.py` | The Python SDK: `@command`, `Image`, `Labels`, `Table` |
-| `plugins/` | Four example plugins and `registry.json` |
+| `plugins/` | The BrightEyes-MCS reader, the intensity histogram panel, and `registry.json` |
 
 ## Writing a plugin
 
@@ -148,7 +150,7 @@ A command can return:
 
 `@command(hidden=True)` registers a command without a form, for plugins whose own panel calls it with `webscope.commands.run(...)`. A plugin may always run its own commands; running other plugins' commands needs the `commands` permission. `Image(..., key="view")` makes repeated runs update the same layer in place instead of adding new ones, which is how slider-driven views work.
 
-`tests/test_plugins.py` runs every example plugin on a 2D image and an anisotropic 3D stack in desktop Python, without a browser.
+`tests/test_plugins.py` tests the SDK (forms, 2D and 3D layers, tables, files, keyed layers) with a small throw-away plugin, and `tests/test_brighteyes.py` tests the BrightEyes-MCS plugin. Both run in desktop Python, without a browser.
 
 **Packages:** C-extension packages work only if Pyodide ships a WebAssembly build of them (numpy, scipy, scikit-image, pandas and others do). Pure-Python packages install from PyPI. PyTorch, Qt and CUDA are not available in the browser.
 

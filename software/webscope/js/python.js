@@ -20,7 +20,7 @@ function send(op, args) {
 
 export function ensurePython() {
   if (!ready) {
-    worker = new Worker(new URL('./worker.js', import.meta.url));
+    worker = new Worker(new URL(`./worker.js?v=${self.WEBSCOPE_VERSION || ''}`, import.meta.url));
     worker.onmessage = ({ data }) => {
       if (data.type === 'status') return statusListeners.forEach(fn => fn(data.text));
       const p = pending.get(data.id);
