@@ -93,12 +93,19 @@
     } catch (err) { setStatus(err.message, true); }
   };
 
+  // By default nothing is summed: y is rows, x is columns, every other axis is a slider. Reading one index
+  // per axis touches only the bytes of one section, so the first image appears quickly even for big files.
+  // Sum, Max and Mean remain one click away in each axis's menu.
   function defaultRole(name, size, used) {
     const n = name.toLowerCase();
     if (n === 'y' && !used.rows) return 'rows';
     if (n === 'x' && !used.cols) return 'cols';
-    if (['repetition', 'rep', 'r', 'time', 't', 'channel', 'ch', 'c'].includes(n)) return 'sum';
     return 'index';
+  }
+  // Start sliders in the middle for z and the detector channel (the central SPAD element collects the most
+  // light), and at the first index for everything else (first repetition, first time bin).
+  function defaultIndex(name, size) {
+    return ['z', 'channel', 'ch', 'c'].includes(name.toLowerCase()) ? Math.floor(size / 2) : 0;
   }
 
   function selectDataset(i) {
@@ -109,7 +116,7 @@
       const role = defaultRole(name, size, used);
       used[role] = true;
       const cal = ds.calibration[name] || {};
-      return { name, size, role, index: Math.floor(size / 2), step: cal.step || 1, unit: cal.unit || '', from: cal.from || '' };
+      return { name, size, role, index: defaultIndex(name, size), step: cal.step || 1, unit: cal.unit || '', from: cal.from || '' };
     });
     // Datasets without x/y names: show the last two axes.
     if (!axes.some(a => a.role === 'rows')) axes[axes.length - 2].role = 'rows';
