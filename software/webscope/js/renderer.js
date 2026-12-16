@@ -4,21 +4,20 @@
 //     2D layers lie flat at z = 0, and a box outlines the data. Contrast and colormaps are shader
 //     uniforms, so changing them never re-uploads data.
 import { layers } from './layers.js';
+import { LUTS, LUT_NAMES } from './colormaps.js';
 
+// Colormaps: simple ones are formulas; matplotlib's perceptual maps are exact 256-entry tables in a texture
+// (u_lut, one row per map), so they match matplotlib pixel for pixel.
 const CMAP_GLSL = `
-vec3 viridis(float t) {
-  const vec3 c0 = vec3(0.2777, 0.0054, 0.3341), c1 = vec3(0.1050, 1.4046, 1.3845), c2 = vec3(-0.3309, 0.2148, 0.0951),
-             c3 = vec3(-4.6342, -5.7991, -19.3324), c4 = vec3(6.2283, 14.1799, 56.6906), c5 = vec3(4.7764, -13.7451, -65.3530),
-             c6 = vec3(-5.4355, 4.6459, 26.3124);
-  return clamp(c0 + t * (c1 + t * (c2 + t * (c3 + t * (c4 + t * (c5 + t * c6))))), 0.0, 1.0);
-}
+uniform sampler2D u_lut; uniform float u_lutRows;
 vec3 cmap(float t, int m) {
+  if (m >= 100) return texture(u_lut, vec2((t * 255.0 + 0.5) / 256.0, (float(m - 100) + 0.5) / u_lutRows)).rgb;
   if (m == 1) return vec3(0.0, t, 0.0);
   if (m == 2) return vec3(t, 0.0, t);
   if (m == 3) return vec3(0.0, t, t);
   if (m == 4) return vec3(t, 0.0, 0.0);
   if (m == 5) return vec3(0.0, 0.0, t);
-  if (m == 6) return viridis(t);
+  if (m == 7) return clamp(vec3(t / 0.375, (t - 0.375) / 0.375, (t - 0.75) / 0.25), 0.0, 1.0); // red hot: black, red, yellow, white
   return vec3(t);
 }`;
 
@@ -99,7 +98,8 @@ void main() { gl_Position = u_mvp * vec4(a_pos * u_box, 1.0); }`;
 const LINE_FS = `#version 300 es
 precision highp float; out vec4 o; void main() { o = vec4(0.56, 0.48, 0.66, 1.0); }`;
 
-const CMAP_INDEX = { gray: 0, green: 1, magenta: 2, cyan: 3, red: 4, blue: 5, viridis: 6 };
+const CMAP_INDEX = { gray: 0, green: 1, magenta: 2, cyan: 3, red: 4, blue: 5, hot: 7 };
+LUT_NAMES.forEach((n, i) => { CMAP_INDEX[n] = 100 + i; });
 
 // ------------------------------------------------------------------ small column-major mat4 helpers
 const M = {
@@ -163,8 +163,8 @@ export class Renderer {
     this.zIndex = 0;                               // slice index in the reference (deepest) layer
     this.textures = new Map();
 
-    this.plane = this._program(PLANE_VS, PLANE_FS, ['u_mvp', 'u_size', 'u_zpos', 'u_tex2', 'u_tex3', 'u_use3d', 'u_slice', 'u_kind', 'u_clim', 'u_cmap', 'u_opacity', 'u_additive']);
-    this.vol = this._program(VOL_VS, VOL_FS, ['u_tex3', 'u_invVP', 'u_eye', 'u_box', 'u_step', 'u_kind', 'u_clim', 'u_cmap', 'u_opacity', 'u_mode', 'u_density']);
+    this.plane = this._program(PLANE_VS, PLANE_FS, ['u_mvp', 'u_size', 'u_zpos', 'u_tex2', 'u_tex3', 'u_use3d', 'u_slice', 'u_kind', 'u_clim', 'u_cmap', 'u_opacity', 'u_additive', 'u_lut', 'u_lutRows']);
+    this.vol = this._program(VOL_VS, VOL_FS, ['u_tex3', 'u_invVP', 'u_eye', 'u_box', 'u_step', 'u_kind', 'u_clim', 'u_cmap', 'u_opacity', 'u_mode', 'u_density', 'u_lut', 'u_lutRows']);
     this.line = this._program(LINE_VS, LINE_FS, ['u_mvp', 'u_box']);
 
     this.quadVao = this._vao(this.plane.p, 'a_pos', 2, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]));
@@ -184,6 +184,28 @@ export class Renderer {
       gl.bindTexture(t, tex);
       gl.texParameteri(t, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(t, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    }
+
+    // Colour tables on texture unit 2, which nothing else uses, so the binding stays put.
+    const rows = LUT_NAMES.length;
+    const lut = new Uint8Array(256 * rows * 4);
+    LUT_NAMES.forEach((n, r) => {
+      for (let i = 0; i < 256; i++) for (let c = 0; c < 3; c++) lut[(r * 256 + i) * 4 + c] = parseInt(LUTS[n].substr(i * 6 + c * 2, 2), 16);
+      for (let i = 0; i < 256; i++) lut[(r * 256 + i) * 4 + 3] = 255;
+    });
+    this.lutTex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, lut);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);
+    for (const prog of [this.plane, this.vol]) {
+      gl.useProgram(prog.p);
+      gl.uniform1i(prog.u.u_lut, 2);
+      gl.uniform1f(prog.u.u_lutRows, rows);
     }
 
     this.pending = false;

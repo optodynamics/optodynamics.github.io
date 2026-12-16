@@ -3,8 +3,9 @@ export const bus = new EventTarget();
 export const layers = []; // drawn bottom to top
 let selectedId = null;
 
-export const COLORMAPS = ['gray', 'green', 'magenta', 'cyan', 'red', 'blue', 'viridis'];
-export const CMAP_SWATCH = { gray: '#ddd', green: '#3f3', magenta: '#f3f', cyan: '#3ff', red: '#f44', blue: '#46f', viridis: '#2a9d8f' };
+export const COLORMAPS = ['gray', 'green', 'magenta', 'cyan', 'red', 'blue', 'viridis', 'inferno', 'hot'];
+export const CMAP_LABEL = { hot: 'red hot' }; // display names where they differ from the id
+export const CMAP_SWATCH = { gray: '#ddd', green: '#3f3', magenta: '#f3f', cyan: '#3ff', red: '#f44', blue: '#46f', viridis: 'linear-gradient(90deg,#440154,#21918c,#fde725)', inferno: 'linear-gradient(90deg,#000004,#bc3754,#fcffa4)', hot: 'linear-gradient(90deg,#000,#f00,#ff0,#fff)' };
 
 function emit(reason, layer) { bus.dispatchEvent(new CustomEvent('change', { detail: { reason, layer } })); }
 const newId = () => 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -48,7 +49,7 @@ export function addLayer(spec) {
     source: spec.source || null, // where the data came from, e.g. a remote OME-Zarr that can be re-read instead of stored
     visible: spec.visible ?? true,
     opacity: spec.opacity ?? (kind === 'labels' ? 0.55 : 1),
-    colormap: COLORMAPS.includes(spec.colormap) ? spec.colormap : 'gray',
+    colormap: (c => (COLORMAPS.includes(c) ? c : 'gray'))(/^red[ _-]?hot$/i.test(spec.colormap || '') ? 'hot' : spec.colormap),
     blending: spec.blending || (kind === 'labels' ? 'translucent' : 'additive'),
     contrast: spec.contrast || (kind === 'image' ? autoContrast(data) : range),
     owner: spec.owner || null,

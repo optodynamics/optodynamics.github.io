@@ -99,7 +99,7 @@ function renderProps() {
       <input type="range" id="p-hi" min="${lo}" max="${hi}" step="${step}" value="${l.contrast[1]}"></label>
     <div class="row"><button class="btn small" id="p-auto">Auto contrast</button><button class="btn small" id="p-full">Full range</button></div>
     <div class="row">
-      <label class="field" style="flex:1">Colormap<select class="input" id="p-cmap">${L.COLORMAPS.map(c => `<option ${c === l.colormap ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+      <label class="field" style="flex:1">Colormap<select class="input" id="p-cmap">${L.COLORMAPS.map(c => `<option value="${c}" ${c === l.colormap ? 'selected' : ''}>${L.CMAP_LABEL[c] || c}</option>`).join('')}</select></label>
       <label class="field" style="flex:1">Blending<select class="input" id="p-blend">${['additive', 'translucent'].map(b => `<option ${b === l.blending ? 'selected' : ''}>${b}</option>`).join('')}</select></label>
     </div>
     ${l.depth > 1 ? `<div class="row">
@@ -314,6 +314,7 @@ function updateDims() {
   const steps = renderer ? renderer.depthSteps() : 1;
   const show = renderer && renderer.mode === '2d' && steps > 1;
   $('#dims').hidden = !show;
+  if (!show) stopZPlay();
   $('#hint3d').hidden = !(renderer && renderer.mode === '3d');
   if (!show) return;
   if (renderer.zIndex >= steps) renderer.setZ(steps - 1);
@@ -322,6 +323,27 @@ function updateDims() {
   s.value = renderer.zIndex;
   $('#z-out').textContent = `${renderer.zIndex + 1} / ${steps}`;
 }
+// Play through z at about 5 frames per second; starting it pauses any plugin player, and vice versa.
+let zTimer = null;
+function stopZPlay() {
+  if (!zTimer) return;
+  clearInterval(zTimer);
+  zTimer = null;
+  $('#z-play').setAttribute('aria-pressed', 'false');
+  $('#z-play').textContent = '▶';
+  $('#z-play').setAttribute('aria-label', 'Play through z');
+}
+function startZPlay() {
+  plugins.broadcastPlayback('app');
+  $('#z-play').setAttribute('aria-pressed', 'true');
+  $('#z-play').textContent = '❚❚';
+  $('#z-play').setAttribute('aria-label', 'Pause z');
+  zTimer = setInterval(() => {
+    renderer.setZ((renderer.zIndex + 1) % renderer.depthSteps());
+    updateDims();
+  }, 200);
+}
+
 function setMode(mode, save = true) {
   if (!renderer) return;
   if (mode === '3d' && !L.layers.some(l => l.depth > 1)) log('No 3D layers yet: 2D layers lie flat in the 3D view. Try "Sample 3D" or an OME-Zarr stack.');
@@ -376,6 +398,8 @@ async function boot() {
   let zSave = null;
   const saveZ = () => { clearTimeout(zSave); zSave = setTimeout(() => store.set('view', { mode: renderer.mode, z: renderer.zIndex }), 400); };
   $('#z-slider').oninput = e => { renderer.setZ(+e.target.value); updateDims(); saveZ(); };
+  $('#z-play').onclick = () => { if (zTimer) { stopZPlay(); saveZ(); } else startZPlay(); };
+  plugins.setPlaybackHandler(() => stopZPlay());
   $('#viewer').addEventListener('keydown', e => {
     if (renderer?.mode !== '2d') return;
     if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); renderer.setZ(renderer.zIndex + 1); updateDims(); saveZ(); }

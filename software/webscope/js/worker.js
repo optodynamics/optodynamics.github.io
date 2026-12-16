@@ -19,7 +19,7 @@ async function boot({ sdkSource }) {
   py.runPython("import sys\nif '/plugins' not in sys.path: sys.path.insert(0, '/plugins')");
   sdk = py.pyimport('webscope');
   status(`ready (Pyodide ${PYODIDE_VERSION}, Python ${py.runPython('import sys; sys.version.split()[0]')})`);
-  return { pyodide: PYODIDE_VERSION };
+  return { pyodide: PYODIDE_VERSION, sdk: sdk.__version__ || '0.1.0' };
 }
 
 async function install({ pluginId, packages = [], files = {}, module }) {

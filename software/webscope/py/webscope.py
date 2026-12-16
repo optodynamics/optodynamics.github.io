@@ -23,6 +23,8 @@ import typing
 
 import numpy as np
 
+__version__ = "0.3.0"  # bump when plugins gain new SDK features (File, dict params, hidden commands, keyed layers)
+
 __all__ = ["command", "Image", "Labels", "Table", "File"]
 
 _REGISTRY: dict[str, dict] = {}

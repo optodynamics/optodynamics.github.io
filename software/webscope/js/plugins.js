@@ -4,7 +4,7 @@
 import * as store from './store.js';
 import * as L from './layers.js';
 import * as layout from './layout.js';
-import { py, isLoaded } from './python.js';
+import { py, isLoaded, ensurePython, getSdkVersion } from './python.js';
 
 export const PERMISSIONS = {
   'layers:read': 'Read the pixel data of your layers',
@@ -20,6 +20,13 @@ let onResult = () => {};
 let onChange = () => {};
 export const setResultHandler = fn => { onResult = fn; };
 export const setChangeHandler = fn => { onChange = fn; };
+// Only one player (slider animation) runs at a time, across the viewer and all plugin panels.
+let onPlayback = () => {};
+export const setPlaybackHandler = fn => { onPlayback = fn; };
+export function broadcastPlayback(source) {
+  for (const f of frames) if (f.record.manifest.id !== source)
+    f.iframe.contentWindow?.postMessage({ __ws: 'event', name: 'playback', payload: { source } }, '*');
+}
 export const listInstalled = () => [...installed.values()];
 export const isInstalled = id => installed.has(id);
 
@@ -148,6 +155,16 @@ async function activatePython(record) {
   const panel = layout.addPanel({ id: `plugin:${m.id}`, title: m.name, owner: m.id, dock: m.python.dock || 'right' });
   panel.body.innerHTML = '<p class="muted">Loading Python and packages… the first time takes a few seconds.</p>';
   try {
+    const need = m.python.sdk;
+    if (need) {
+      await ensurePython();
+      const have = getSdkVersion() || '0.1.0';
+      const num = v => v.split('.').map(Number);
+      const older = (a, b) => { const [x, y] = [num(a), num(b)]; for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
+      if (older(have, need))
+        throw new Error(`${m.name} needs Webscope's Python SDK ${need} but this page loaded ${have}. ` +
+          'The browser is probably using a cached copy of the app: reload with Ctrl+Shift+R (Cmd+Shift+R on a Mac) and install again.');
+    }
     const specs = await py('install', { pluginId: m.id, packages: m.python.packages || [], files: record.files, module: m.python.module });
     panel.body.replaceChildren();
     for (const spec of specs) commands.set(spec.id, { spec, pluginId: m.id });
@@ -157,6 +174,8 @@ async function activatePython(record) {
     if (!visible.length) panel.body.innerHTML = '<p class="muted">This plugin registered no commands.</p>';
     for (const spec of visible) panel.body.append(await buildForm(spec, m.id));
   } catch (err) {
+    if (/cannot import name|unexpected keyword argument/.test(err.message) && !/Ctrl\+Shift\+R/.test(err.message))
+      err.message += ' — the app files may be cached from an older version: reload with Ctrl+Shift+R and try again.';
     panel.body.innerHTML = `<p class="log"><span class="err">${esc(err.message)}</span></p>`;
     throw err;
   }
@@ -340,6 +359,7 @@ const BRIDGE = `(() => {
               setDockSize: (dock, px) => call('layout.setDockSize', dock, px), setCollapsed: (id, c) => call('layout.setCollapsed', id, c) },
     commands: { list: () => call('commands.list'), run: (id, params) => call('commands.run', id, params) },
     status: text => call('status', text),
+    playback: { started: () => call('playback.start') },
     on: (name, fn) => { (handlers[name] = handlers[name] || []).push(fn); },
   };
   new ResizeObserver(() => parent.postMessage({ __ws: 'resize', h: document.documentElement.scrollHeight }, '*')).observe(document.documentElement);
@@ -390,6 +410,7 @@ async function handleCall(record, method, args) {
       if (!c || c.pluginId !== record.manifest.id) need(record, 'commands');
       return runCommand(args[0], args[1] || {}, record.manifest.id, { quiet: true });
     }
+    case 'playback.start': onPlayback(record.manifest.id); broadcastPlayback(record.manifest.id); return true;
     case 'status': document.getElementById('st-msg').textContent = `${record.manifest.name}: ${String(args[0]).slice(0, 120)}`; return true;
     default: throw new Error(`Unknown method ${method}`);
   }

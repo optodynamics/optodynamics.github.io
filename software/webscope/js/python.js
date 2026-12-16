@@ -7,6 +7,8 @@ const statusListeners = new Set();
 
 export const onPythonStatus = fn => statusListeners.add(fn);
 export const isLoaded = () => !!ready;
+let sdkVersion = null;
+export const getSdkVersion = () => sdkVersion;
 
 function send(op, args) {
   return new Promise((resolve, reject) => {
@@ -28,9 +30,11 @@ export function ensurePython() {
     };
     worker.onerror = e => statusListeners.forEach(fn => fn('worker error: ' + (e.message || 'unknown')));
     ready = (async () => {
-      const res = await fetch(new URL('../py/webscope.py', import.meta.url));
+      // no-cache: revalidate with the server, so a freshly deployed SDK is never shadowed by a cached old one.
+      const res = await fetch(new URL('../py/webscope.py', import.meta.url), { cache: 'no-cache' });
       if (!res.ok) throw new Error('Could not load the Python SDK');
-      await send('boot', { sdkSource: await res.text() });
+      const info = await send('boot', { sdkSource: await res.text() });
+      sdkVersion = info.sdk;
     })();
     ready.catch(err => {
       statusListeners.forEach(fn => fn('failed to load: ' + err.message));

@@ -63,16 +63,16 @@ In 2D, the z slider (or the arrow keys) steps through the slices.
 - **Slider:** pick one index along that axis.
 - **Sum**, **Max** or **Mean:** project over that axis.
 
-The view is one layer that updates in place as you move sliders. **Keep as new layer** copies the current view. **SPAD fingerprint** shows the total counts per detector element on its grid (5×5 for 25 channels), with the peak position, for checking alignment.
+The view is one layer that updates in place as you move sliders. Each slider has a **play** button that steps through that axis at about 5 frames per second (slower if a frame takes longer to read), looping back to the start. Only one player runs at a time: starting one pauses any other, including the viewer's own z player. **Keep as new layer** copies the current view. **SPAD fingerprint** shows the total counts per detector element on its grid (5×5 for 25 channels), with the peak position, for checking alignment.
 
 **Defaults:**
 
 - The main `data` dataset is read as `repetition, z, y, x, time, channel`. You can rename axes in the panel.
-- y × x is displayed, z is a slider, and repetitions, time bins and channels are summed.
+- y × x is displayed and every other axis (repetition, z, time bin, channel) is a slider. Nothing is summed by default, so only one section is read from the file and the first image appears quickly. z and channel sliders start in the middle (the central SPAD element), the others at index 0. Sum, Max or Mean can be chosen per axis.
 - Pixel sizes come from metadata such as `range_x / nx` where present, and can be edited.
 - All file attributes are listed under *File metadata*.
 
-**Speed.** A projection over the reduced axes is computed once and cached, so moving the other sliders afterwards is instant. Very large projections are read in blocks to keep memory bounded.
+**Speed.** Each update reads only what it shows: the displayed axes at the current slider positions, plus any axes you sum, max or average over. A sum over 25 channels therefore reads 25 values per pixel, whatever the file size. Only small datasets (up to 32 MB) are reduced as a whole and cached, which makes later slider moves instant. **SPAD fingerprint** is the exception: it reads the whole dataset by design.
 
 **Assumptions to check against real files:** the axis order and the metadata names (`range_x`, `time_resolution`, …) come from memory of the BrightEyes-MCS/brighteyes-ism conventions, not from the current documentation. `tests/make_test_brighteyes.py` writes a synthetic file in the assumed layout, and `tests/test_brighteyes.py` checks every view against plain numpy.
 
