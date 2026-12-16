@@ -111,6 +111,26 @@ publish(h5file["data"], name="my file · data", axes=["z", "y", "x", "channel"],
 
 `tests/test_datasets.py` checks `reduce` against numpy, and checks that APR recovers known detector shifts (within 0.04 px) on a synthetic acquisition, gives the same result whichever way the detector axis is named, ordered or supplied (dataset or layer), and explains wrong inputs.
 
+## Gaussian fit
+
+`plugins/gaussian-fit` fits a 2D or 3D Gaussian to an image layer by nonlinear least squares, using SciPy's `least_squares` (trust-region reflective, with sigmas kept positive). Its panel has:
+
+- **Image layer:** any 2D or 3D image layer.
+- **Sigmas:** independent, σx = σy, or (in 3D) σx = σy = σz. Ties hold in physical units, using the layer's voxel size, so "equal" means equal in µm even when the z step differs.
+- **Fit region:** the whole image, or a box of a given size around the brightest spot. Use the box to fit one spot among several, or a bead in a large stack.
+- **Parameter table:** amplitude, background, x0, y0 (z0), σx, σy (σz), and the rotation angles: one in 2D, three in 3D. Each row has a **Fit** box (unticked means fixed), a **Start** value (empty means estimated from the image), and after fitting the **result** and its **standard error**. Angles start fixed at 0. Parameters that a tie makes redundant are locked automatically: σy (and σz) follow σx, and a rotation about a tied pair of axes has no effect.
+- **Use results as start** copies the results into the start column, e.g. to refit with more parameters free.
+
+The fit adds the fitted image as a new layer on the same grid (red hot colormap; refitting the same layer updates it). A results table goes to the Results panel, with every parameter, its error and status, the centre in pixels, the FWHM per axis, and R². In 3D the orientation is R = Rx·Ry·Rz about the Gaussian's own axes; different angle triples can describe the same shape, so compare shapes rather than raw angles. Positions count from the centre of the first pixel.
+
+`tests/test_gaussian_fit.py` recovers known Gaussians:
+- a rotated, elongated 2D spot;
+- tied sigmas;
+- a tilted 3D spot with anisotropic voxels;
+- all three 3D rotations from a rough start;
+- fixed parameters;
+- the fit box choosing the brighter of two spots.
+
 ## How the code is organised
 
 | File | Role |
@@ -124,7 +144,7 @@ publish(h5file["data"], name="my file · data", axes=["z", "y", "x", "channel"],
 | `js/python.js`, `js/worker.js` | Pyodide in a Web Worker, loaded only when the first Python plugin needs it |
 | `js/store.js` | IndexedDB key-value store, with an in-memory fallback |
 | `py/webscope.py` | The Python SDK: `@command`, `Image`, `Labels`, `Table` |
-| `plugins/` | The BrightEyes-MCS reader, adaptive pixel reassignment, the intensity histogram panel, and `registry.json` |
+| `plugins/` | The BrightEyes-MCS reader, adaptive pixel reassignment, Gaussian fit, the intensity histogram panel, and `registry.json` |
 
 ## Writing a plugin
 
@@ -224,4 +244,4 @@ These items are from the project plan's later phases:
 - **No AI models yet:** no ONNX/WebGPU model runtime (phase 3), and no service worker. Pyodide packages are cached only by the browser's normal HTTP cache.
 - **No cancel.** A long Python job can't be cancelled yet.
 - **Plugin panels reload when moved.** Moving a JS plugin's panel to another dock reloads its iframe.
-- **Pyodide version.** Pyodide is pinned to 0.29.5 in `js/worker.js`. Pyodide has since moved to a new version series (314.x), so try that next.
+- **Pyodide version.** Pyodide is pinned to 0.29.5 in `js/worker.js`. The newer 314.x series runs this app's plugins (tested with Pyodide 314.0.8 and numpy 2.6), but it only works in *module* workers: moving to it means creating the worker with `{ type: 'module' }` in `js/python.js` and replacing `importScripts(... 'pyodide.js')` with `await import(... 'pyodide.mjs')` in `js/worker.js`.

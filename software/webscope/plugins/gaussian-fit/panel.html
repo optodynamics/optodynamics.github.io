@@ -1,0 +1,156 @@
+<!-- Gaussian fit panel. Runs in a sandboxed frame; the fit itself runs in the plugin's Python (gaussian_fit.py). -->
+<style>
+  .stack { display: grid; gap: 10px; }
+  .row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+  .muted { color: #bfaec8; font-size: 12px; }
+  .err { color: #ff6b6b; font-size: 12px; }
+  label.f { display: grid; gap: 3px; font-size: 12px; color: #bfaec8; flex: 1 1 120px; }
+  select, input[type=number], input[type=text] { width: 100%; background: #2e1f34; border: 1px solid #3d2b44; border-radius: 6px;
+    color: inherit; font: inherit; padding: 4px 6px; min-height: 30px; }
+  button.primary { background: #ff8fa3; color: #2a0d16; border-color: #ff8fa3; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th { text-align: left; color: #bfaec8; font-weight: 500; padding: 2px 4px; }
+  td { padding: 2px 4px; border-top: 1px solid #3d2b44; vertical-align: middle; }
+  td.num { text-align: right; white-space: nowrap; }
+  td input[type=number] { min-height: 26px; padding: 2px 4px; }
+  tr.off td:not(:first-child) { color: #8f7aa8; }
+  .note { font-size: 11px; color: #8f7aa8; }
+</style>
+
+<div class="stack">
+  <div class="row">
+    <label class="f" style="flex-basis:100%">Image layer (2D or 3D)<select id="layer"></select></label>
+  </div>
+  <div id="info" class="muted"></div>
+  <div class="row">
+    <label class="f">Sigmas<select id="tie"></select></label>
+    <label class="f">Fit region<select id="region">
+      <option value="whole">Whole image</option><option value="box">Box around brightest spot</option></select></label>
+    <label class="f" id="boxf" hidden>Box size (pixels)<input type="number" id="box" value="25" min="5" step="2"></label>
+    <label class="f">Unit of positions and sigmas<input type="text" id="unit" placeholder="e.g. µm"></label>
+  </div>
+  <table>
+    <thead><tr><th title="Fit this parameter (unticked = fixed at its start value)">Fit</th><th>Parameter</th><th>Start</th><th>Result</th><th>±</th></tr></thead>
+    <tbody id="params"></tbody>
+  </table>
+  <div class="note">Empty start = estimated from the image. Fixed parameters keep their start (or estimate). Positions count from the centre of the first pixel. Angles in degrees.</div>
+  <div class="row">
+    <button id="fit" class="primary">Fit</button>
+    <button id="use" disabled>Use results as start</button>
+    <button id="clear">Clear starts</button>
+  </div>
+  <div id="status" class="muted" role="status"></div>
+</div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const LABEL = { amplitude: 'Amplitude', background: 'Background', x0: 'x0', y0: 'y0', z0: 'z0', sigma_x: 'σx', sigma_y: 'σy', sigma_z: 'σz',
+    angle_x: 'Angle x (°)', angle_y: 'Angle y (°)', angle_z: 'Angle z (°)' };
+  const PARAMS = {
+    2: ['amplitude', 'background', 'x0', 'y0', 'sigma_x', 'sigma_y', 'angle_z'],
+    3: ['amplitude', 'background', 'x0', 'y0', 'z0', 'sigma_x', 'sigma_y', 'sigma_z', 'angle_x', 'angle_y', 'angle_z'],
+  };
+  const TIES = { 2: [['none', 'σx, σy independent'], ['xy', 'σx = σy']],
+                 3: [['none', 'σx, σy, σz independent'], ['xy', 'σx = σy, σz free'], ['xyz', 'σx = σy = σz']] };
+  let layers = [], ndim = 2, lastResult = null, unitEdited = false;
+  const state = {}; // per parameter: { fit, start }
+
+  const setStatus = (t, err = false) => { $('status').textContent = t; $('status').className = err ? 'err' : 'muted'; };
+  const fmt = v => (v == null || Number.isNaN(v) ? '' : Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-3 && v !== 0) ? v.toExponential(3) : (+v.toPrecision(5)).toString());
+  const tiedTo = (k, tie) => (k === 'sigma_y' && (tie === 'xy' || tie === 'xyz')) || (k === 'sigma_z' && tie === 'xyz') ? 'sigma_x' : null;
+  const noEffect = (k, tie) => k.startsWith('angle_') && (ndim === 2 ? tie === 'xy' : tie === 'xyz' || (tie === 'xy' && k === 'angle_z'));
+
+  async function refreshLayers() {
+    const prev = $('layer').value;
+    layers = (await webscope.layers.list()).filter(l => l.kind === 'image');
+    $('layer').replaceChildren(...layers.map(l => new Option(`${l.name}  [${l.depth > 1 ? `${l.width}×${l.height}×${l.depth}` : `${l.width}×${l.height}`}]`, l.id)));
+    if (layers.some(l => l.id === prev)) $('layer').value = prev;
+    else if (layers.length) { const sel = await webscope.layers.selected(); if (sel && layers.some(l => l.id === sel.id)) $('layer').value = sel.id; }
+    onLayer();
+  }
+
+  function onLayer() {
+    const l = layers.find(x => x.id === $('layer').value);
+    if (!l) { $('info').textContent = 'No image layers. Open or create an image first.'; $('fit').disabled = true; return; }
+    $('fit').disabled = false;
+    const nd = l.depth > 1 ? 3 : 2;
+    const s = l.scale;
+    $('info').textContent = `${nd}D · ${nd === 3 ? `${l.width} × ${l.height} × ${l.depth}` : `${l.width} × ${l.height}`} px · voxel ` +
+      (nd === 3 ? `${s[2]} × ${s[1]} × ${s[0]}` : `${s[2]} × ${s[1]}`) + (s.every(v => v === 1) ? ' (pixels)' : '');
+    if (!unitEdited) $('unit').value = s.every(v => v === 1) ? 'px' : 'µm';   // follows the layer until you type a unit
+    if (nd !== ndim || !$('params').children.length) {
+      ndim = nd;
+      const prevTie = $('tie').value;
+      $('tie').replaceChildren(...TIES[ndim].map(([v, t]) => new Option(t, v)));
+      if (TIES[ndim].some(([v]) => v === prevTie)) $('tie').value = prevTie;
+      lastResult = null; $('use').disabled = true;
+      renderRows();
+    }
+  }
+
+  function renderRows() {
+    const tie = $('tie').value;
+    $('params').replaceChildren(...PARAMS[ndim].map(k => {
+      const st = state[k] ??= { fit: !k.startsWith('angle_'), start: '' };
+      const tr = document.createElement('tr');
+      const tied = tiedTo(k, tie), none = noEffect(k, tie);
+      const fixedBy = tied ? `= ${LABEL[tied]}` : none ? 'no effect' : null;
+      if (fixedBy) tr.className = 'off';
+      const fit = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !fixedBy && st.fit, disabled: !!fixedBy });
+      fit.setAttribute('aria-label', `Fit ${LABEL[k]}`);
+      fit.onchange = () => { st.fit = fit.checked; };
+      const start = Object.assign(document.createElement('input'), { type: 'number', step: 'any', value: st.start, placeholder: fixedBy || 'auto', disabled: !!tied });
+      start.setAttribute('aria-label', `Start value of ${LABEL[k]}`);
+      start.oninput = () => { st.start = start.value; };
+      const res = lastResult?.params?.[k], err = lastResult?.errors?.[k];
+      const cells = [fit, LABEL[k], start, fmt(res), err != null ? fmt(err) : lastResult ? (lastResult.status[k] || '') : ''];
+      cells.forEach((c, i) => {
+        const td = document.createElement('td');
+        if (i >= 3) td.className = 'num';
+        if (i === 4 && err == null) td.className = 'note';
+        typeof c === 'string' ? (td.textContent = c) : td.append(c);
+        tr.append(td);
+      });
+      return tr;
+    }));
+  }
+
+  $('layer').onchange = () => { lastResult = null; $('use').disabled = true; onLayer(); renderRows(); };
+  $('tie').onchange = renderRows;
+  $('unit').oninput = () => { unitEdited = true; };
+  $('region').onchange = () => { $('boxf').hidden = $('region').value !== 'box'; };
+  $('clear').onclick = () => { for (const k in state) state[k].start = ''; renderRows(); };
+  $('use').onclick = () => {
+    if (!lastResult) return;
+    for (const k of PARAMS[ndim]) if (lastResult.params[k] != null) (state[k] ??= { fit: true }).start = +lastResult.params[k].toPrecision(8);
+    renderRows();
+  };
+
+  $('fit').onclick = async () => {
+    const id = $('layer').value;
+    if (!id) return setStatus('Choose an image layer', true);
+    const params = {};
+    for (const k of PARAMS[ndim]) {
+      const st = state[k];
+      params[k] = { fit: !!st.fit, start: st.start === '' || st.start == null ? null : +st.start };
+    }
+    const settings = { tie: $('tie').value, region: $('region').value, box: +$('box').value || 25, unit: $('unit').value.trim(), params };
+    $('fit').disabled = true;
+    setStatus('Fitting… (the first time also loads Python and SciPy)');
+    try {
+      const out = await webscope.commands.run('gaussian-fit.fit', { image: { layer: id }, settings });
+      lastResult = out.find(r => r.kind === 'data').value;
+      $('use').disabled = false;
+      renderRows();
+      const r = lastResult;
+      setStatus(`${r.success ? 'Converged' : 'Did not converge: ' + r.message} · R² ${fmt(r.r2)} · RMS residual ${fmt(r.rms)} · ` +
+        `${r.points.toLocaleString()} ${ndim === 3 ? 'voxels' : 'pixels'} · ${r.iterations} evaluations · ${r.seconds.toFixed(2)} s. ` +
+        `The fitted image is a new layer; all values are in the Results panel.`, !r.success);
+    } catch (err) {
+      setStatus(err.message.split('\n')[0], true);
+    } finally { $('fit').disabled = false; }
+  };
+
+  webscope.on('layers', refreshLayers);
+  refreshLayers();
+</script>

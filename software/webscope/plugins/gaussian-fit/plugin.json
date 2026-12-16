@@ -1,0 +1,16 @@
+{
+  "id": "gaussian-fit",
+  "name": "Gaussian fit",
+  "version": "1.0.0",
+  "description": "Fits a 2D or 3D Gaussian to an image layer by nonlinear least squares (SciPy): background, amplitude, centre, sigmas (optionally tied, e.g. σx = σy with σz free) and rotations, each fitted or fixed, with optional start values. Adds the fitted image as a layer and lists the parameters with errors.",
+  "author": "Webscope examples",
+  "engine": "0.1",
+  "python": {
+    "packages": ["scipy"],
+    "sources": ["gaussian_fit.py"],
+    "module": "gaussian_fit",
+    "sdk": "0.6.0"
+  },
+  "ui": { "html": "panel.html", "title": "Gaussian fit", "dock": "right" },
+  "permissions": ["layers:read"]
+}
