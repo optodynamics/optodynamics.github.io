@@ -8,24 +8,6 @@
       "summary": "Open ISM .h5 files from BrightEyes-MCS; slice or project any axes in 2D or 3D (Python + panel)."
     },
     {
-      "manifest": "gaussian-blur/plugin.json",
-      "name": "Gaussian blur",
-      "summary": "Smoothing and background subtraction, 2D or 3D (Python).",
-      "version": "0.2.0"
-    },
-    {
-      "manifest": "nuclei-segmentation/plugin.json",
-      "name": "Nuclei segmentation",
-      "summary": "Threshold + watershed in 2D or 3D, returns a labels layer (Python).",
-      "version": "0.2.0"
-    },
-    {
-      "manifest": "region-measurements/plugin.json",
-      "name": "Region measurements",
-      "summary": "Per-object size, position and intensity as a table, 2D or 3D (Python).",
-      "version": "0.2.0"
-    },
-    {
       "manifest": "intensity-histogram/plugin.json",
       "name": "Intensity histogram",
       "summary": "Live histogram panel that can rearrange the layout (sandboxed JavaScript UI).",
