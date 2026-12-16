@@ -1,5 +1,5 @@
 ---
-title: "WebScope"
+title: "WebScope-info"
 type: WebScope
 collection: software
 date: 2026-01-01
