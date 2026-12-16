@@ -162,7 +162,7 @@ async function activate(record) {
 
 async function activatePython(record) {
   const m = record.manifest;
-  const panel = layout.addPanel({ id: `plugin:${m.id}`, title: m.name, owner: m.id, dock: m.python.dock || 'right' });
+  const panel = layout.addPanel({ id: `plugin:${m.id}`, title: m.name, owner: m.id, dock: m.python.dock || 'right', collapsed: true });
   panel.body.innerHTML = '<p class="muted">Loading Python and packages… the first time takes a few seconds.</p>';
   try {
     const need = m.python.sdk;
@@ -445,7 +445,7 @@ button:hover{border-color:#8f7aa8}input{accent-color:#ff8fa3}`;
 function activateUi(record) {
   const m = record.manifest;
   const panelId = m.python ? `plugin:${m.id}:ui` : `plugin:${m.id}`;
-  const panel = layout.addPanel({ id: panelId, title: m.ui.title || m.name, owner: m.id, dock: m.ui.dock || 'right' });
+  const panel = layout.addPanel({ id: panelId, title: m.ui.title || m.name, owner: m.id, dock: m.ui.dock || 'right', collapsed: true });
   const iframe = document.createElement('iframe');
   iframe.className = 'plugin-ui';
   iframe.title = m.name;

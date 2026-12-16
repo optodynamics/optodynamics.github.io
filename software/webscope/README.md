@@ -4,8 +4,8 @@ A napari-style microscopy viewer that runs entirely in the browser from a static
 
 - **Viewer:** a WebGL2 layer viewer for image and labels layers, with contrast, colormaps (gray, green, magenta, cyan, red, blue, viridis, inferno, red hot), additive blending, pan and zoom, and a pixel readout. It has a 2D slice view with a z slider and a 3D volume view.
 - **Data:** OME-Zarr (0.4 on Zarr v2 and 0.5 on Zarr v3) from a URL or a local folder, plus TIFF (multi-page TIFFs become z-stacks), PNG and JPEG.
-- **Plugins window:** the **Plugins** button in the toolbar opens a window. It shows installed and available plugins as tiles, each with install, uninstall or update buttons, plus a tile to install from any URL. Its footer has **Close** on the left and **Export workspace** / **Import workspace** on the right.
-- **Contrast:** a layer's contrast keeps its absolute low and high values when its image changes, for example while you scroll through frames or play them in a plugin. Turn on **Auto-update contrast when the image changes** in Layer controls to have it re-estimated for every new image instead. The sliders cover the full value range of the data, not just the current frame: every frame shown so far, plus the full range a plugin reports. Both ends are exactly reachable, and the number fields take any value (a value outside the range widens it).
+- **Plugins window:** the **Plugins** button in the toolbar opens a window. It shows installed and available plugins as tiles, each with install, uninstall or update buttons, plus a tile to install from any URL. Its footer has **Export workspace** / **Import workspace** on the left and **Close** on the right. Plugin panels start collapsed whenever a plugin is installed or the page is loaded; expand them with their **+** button.
+- **Contrast:** a layer's contrast keeps its absolute low and high values when its image changes, for example while you scroll through frames or play them in a plugin. Turn on **Auto-update contrast when the image changes** in the Layers panel to have it re-estimated for every new image instead. The sliders cover the full value range of the data, not just the current frame: every frame shown so far, plus the full range a plugin reports. Both ends are exactly reachable, and the number fields take any value (a value outside the range widens it).
 - **Python plugins:** they run in [Pyodide](https://pyodide.org) inside a Web Worker. Packages are installed with `micropip`, from Pyodide's WebAssembly builds or from PyPI. Each command's form is generated from its Python function signature, in the style of magicgui.
 - **JavaScript plugins:** they run in sandboxed iframes and reach the app only through a permission-checked API. They can read layers and rearrange the layout.
 - **Persistence:** installed plugins (their pinned files), the layout, the layers and the last form inputs are kept in IndexedDB and restored on the next visit. Nothing is stored in cookies.
@@ -74,7 +74,7 @@ The view is one layer that updates in place as you move sliders. Each slider has
 
 - The main `data` dataset is read as `repetition, z, y, x, time, channel`. You can rename axes in the panel.
 - y × x is displayed and every other axis (repetition, z, time bin, channel) is a slider. Nothing is summed by default, so only one section is read from the file and the first image appears quickly. z and channel sliders start in the middle (the central SPAD element), the others at index 0. Sum, Max or Mean can be chosen per axis.
-- Pixel sizes come from metadata such as `range_x / nx` where present, and can be edited.
+- Pixel sizes come from metadata such as `range_x / nx` where present, and can be edited. Hover over a step box to see which metadata entry it came from.
 - All file attributes are listed under *File metadata*.
 
 **Contrast range.** For datasets up to 64 MB, the plugin finds the full value range of the current kind of view over all slider positions, so the contrast sliders reach the true maximum. For larger files, **Scan all frames** does the same by reading the whole dataset once. Otherwise the range grows as you visit frames.
@@ -139,7 +139,7 @@ The fit adds the fitted image as a new layer on the same grid (red hot colormap;
 
 | File | Role |
 |---|---|
-| `js/app.js` | Core panels (Layers, Layer controls, Plugins, Results), viewer interaction, saving and restoring the workspace |
+| `js/app.js` | Core panels (Layers with the selected layer's controls, Results), the Plugins window, viewer interaction, saving and restoring the workspace |
 | `js/layers.js` | Layer model: an ordered list of image and labels layers on one pixel grid |
 | `js/renderer.js` | WebGL2 renderer: 2D planes and slices, 3D ray-marched volumes, turntable camera. Contrast and colormaps are shader uniforms |
 | `js/omezarr.js`, `js/zarr-ui.js` | OME-Zarr metadata, level choice, chunked loading with progress, local-folder stores, and the Open dialog |

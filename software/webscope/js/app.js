@@ -12,6 +12,8 @@ import { onPythonStatus } from './python.js';
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = v => (Math.abs(v) >= 1000 || Number.isInteger(v) ? Math.round(v).toString() : v.toPrecision(4));
+// At most 4 significant digits, without trailing zeros: 0.13333 -> 0.1333, 123456 -> 123500, 0.5 -> 0.5.
+const sig4 = v => (Number.isFinite(+v) ? String(+(+v).toPrecision(4)) : String(v));
 
 // ------------------------------------------------------------------ results panel (tables + log)
 let resultsBody;
@@ -111,7 +113,7 @@ function renderProps() {
         <input type="range" id="p-density" min="0.1" max="10" step="0.1" value="${l.density}"></label>
     </div>` : ''}` : `<p class="muted">${countLabels(l)} objects</p>`}
     <p class="muted">${l.depth > 1 ? `${l.width} × ${l.height} × ${l.depth}` : `${l.width} × ${l.height}`} px
-      · voxel ${l.scale[2]} × ${l.scale[1]}${l.depth > 1 ? ` × ${l.scale[0]}` : ''} · values <span id="p-range">${fmt(lo)} – ${fmt(hi)}</span>
+      · voxel ${sig4(l.scale[2])} × ${sig4(l.scale[1])}${l.depth > 1 ? ` × ${sig4(l.scale[0])}` : ''} · values <span id="p-range">${sig4(lo)} – ${sig4(hi)}</span>
       ${l.source?.kind === 'ome-zarr' ? ` · OME-Zarr level ${l.source.level}${l.source.url ? ' (remote)' : ' (local)'}` : ''}${l.owner ? ` · made by ${esc(l.owner)}` : ''}</p>`;
   const on = (id, ev, fn) => propsBody.querySelector(id)?.addEventListener(ev, fn);
   on('#p-name', 'change', e => { L.updateLayer(l.id, { name: e.target.value }); renderLayerList(); });
@@ -153,7 +155,7 @@ function syncContrast(l) {
   const nlo = propsBody.querySelector('#n-lo'), nhi = propsBody.querySelector('#n-hi');
   if (document.activeElement !== nlo) nlo.value = +l.contrast[0].toPrecision(6);
   if (document.activeElement !== nhi) nhi.value = +l.contrast[1].toPrecision(6);
-  propsBody.querySelector('#p-range').textContent = `${fmt(l.range[0])} – ${fmt(l.range[1])}`;
+  propsBody.querySelector('#p-range').textContent = `${sig4(l.range[0])} – ${sig4(l.range[1])}`;
   const name = propsBody.querySelector('#p-name');
   if (name && document.activeElement !== name) name.value = l.name;
 }
@@ -432,8 +434,11 @@ const seenVersion = new Map();
 async function boot() {
   store.requestPersistence();
   await layout.initLayout();
-  layersBody = layout.addPanel({ id: 'layers', title: 'Layers', dock: 'left' }).body;
-  propsBody = layout.addPanel({ id: 'layer-props', title: 'Layer controls', dock: 'left' }).body;
+  // One panel: the layer list, a line, then the controls of the selected layer.
+  const layersPanel = layout.addPanel({ id: 'layers', title: 'Layers', dock: 'left' });
+  layersPanel.body.innerHTML = '<div id="layer-list" class="part"></div><hr class="sep"><div id="layer-props" class="part"></div>';
+  layersBody = layersPanel.body.querySelector('#layer-list');
+  propsBody = layersPanel.body.querySelector('#layer-props');
   resultsBody = layout.addPanel({ id: 'results', title: 'Results', dock: 'bottom' }).body;
   resultsBody.innerHTML = '<div class="tables"></div><div class="log"></div>';
 

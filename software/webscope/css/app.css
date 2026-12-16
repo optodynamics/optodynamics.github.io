@@ -93,6 +93,8 @@ progress { width: 100%; accent-color: var(--accent); margin-top: 10px; }
 .field > span { display: flex; justify-content: space-between; }
 .field output { color: var(--ink); font-variant-numeric: tabular-nums; }
 .field[hidden] { display: none !important; }
+.panel .part { display: flex; flex-direction: column; gap: 10px; }
+.panel hr.sep { border: 0; border-top: 1px solid var(--line); margin: 2px -12px; }
 .field > span .cnum { width: 9ch; min-height: 26px; padding: 2px 6px; font-size: 12px; text-align: right;
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; font-variant-numeric: tabular-nums; }
 .field.switch { display: flex; gap: 8px; align-items: center; color: var(--ink); font-size: 13px; }

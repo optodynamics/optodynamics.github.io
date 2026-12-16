@@ -49,12 +49,13 @@ function place(id) {
   p.dockSelect.value = s.dock;
 }
 
-export function addPanel({ id, title, owner = null, dock = 'right' }) {
+// collapsed: true starts the panel collapsed even if it was open last time (plugin panels use this).
+export function addPanel({ id, title, owner = null, dock = 'right', collapsed = false }) {
   if (panels.has(id)) return panels.get(id);
   if (!state.panels[id]) {
     const orders = Object.values(state.panels).filter(p => p.dock === dock).map(p => p.order);
-    state.panels[id] = { dock, order: orders.length ? Math.max(...orders) + 1 : 0, collapsed: false };
-  }
+    state.panels[id] = { dock, order: orders.length ? Math.max(...orders) + 1 : 0, collapsed };
+  } else if (collapsed) state.panels[id].collapsed = true;
   const el = document.createElement('section');
   el.className = 'panel';
   el.dataset.panel = id;
