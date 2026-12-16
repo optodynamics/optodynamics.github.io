@@ -22,7 +22,7 @@ import time
 import h5py
 import numpy as np
 
-from webscope import File, Image, command
+from webscope import File, Image, command, datasets, publish
 
 DEFAULT_AXES = {
     6: ["repetition", "z", "y", "x", "time", "channel"],
@@ -152,7 +152,17 @@ def describe(file: File) -> dict:
     h.visititems(visit)
     # The main SPAD data first, then the largest datasets.
     datasets.sort(key=lambda d: (d["path"] != "data", -d["megabytes"]))
+    # Share every dataset with other plugins (read lazily from the open file, nothing is copied).
+    for d in datasets:
+        steps = [d["calibration"].get(a, {}).get("step", 1.0) for a in d["axes"]]
+        units = [d["calibration"].get(a, {}).get("unit", "") for a in d["axes"]]
+        publish(h[d["path"]], name=f"{file.name} · {d['path']}", axes=d["axes"], steps=steps, units=units,
+                metadata=meta, id=_dataset_id(file, d["path"]))
     return {"name": file.name, "size": file.size, "datasets": datasets, "metadata": meta}
+
+
+def _dataset_id(file: File, path: str) -> str:
+    return f"{file.path}:{path}"
 
 
 # --------------------------------------------------------------------------- sections
@@ -292,6 +302,12 @@ def section(file: File, view: dict):
     """
     t0 = time.perf_counter()
     ds, display, index, reduce, arr, cached = _section_array(file, view)
+    # Keep the shared dataset in step with the axis names and pixel sizes set in the panel.
+    names = view.get("axes")
+    shared = next((d for d in datasets() if d.id == _dataset_id(file, view.get("dataset", "data"))), None)
+    if shared and names and len(names) == ds.ndim:
+        shared.axes = [str(n) for n in names]
+        shared.steps = [float(s) if s else 1.0 for s in (view.get("steps") or shared.steps)]
     steps = [float(s) if s else 1.0 for s in view.get("steps") or [1.0] * ds.ndim]
     names = [n.lower() for n in (view.get("axes") or [])]
     spatial = names and all(names[a] in ("x", "y", "z") for a in display)

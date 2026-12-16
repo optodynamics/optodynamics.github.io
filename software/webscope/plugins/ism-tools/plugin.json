@@ -1,0 +1,16 @@
+{
+  "id": "ism-tools",
+  "name": "ISM tools",
+  "version": "0.1.0",
+  "description": "Adaptive pixel reassignment and mean photon arrival time, computed on a whole acquisition shared by another plugin (for example BrightEyes-MCS). Needs only numpy.",
+  "author": "Webscope examples",
+  "engine": "0.1",
+  "python": {
+    "packages": [],
+    "sources": ["ism_tools.py"],
+    "module": "ism_tools",
+    "dock": "right",
+    "sdk": "0.4.0"
+  },
+  "permissions": []
+}

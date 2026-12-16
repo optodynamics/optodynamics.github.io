@@ -4,8 +4,14 @@
     {
       "manifest": "brighteyes-mcs/plugin.json",
       "name": "BrightEyes-MCS files",
-      "version": "0.2.5",
+      "version": "0.3.0",
       "summary": "Open ISM .h5 files from BrightEyes-MCS; browse any axes with sliders in 2D or 3D, with optional sums and projections (Python + panel)."
+    },
+    {
+      "manifest": "ism-tools/plugin.json",
+      "name": "ISM tools",
+      "version": "0.1.0",
+      "summary": "Adaptive pixel reassignment and mean arrival time on a whole acquisition opened in BrightEyes-MCS (Python)."
     },
     {
       "manifest": "intensity-histogram/plugin.json",

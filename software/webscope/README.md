@@ -78,6 +78,36 @@ The view is one layer that updates in place as you move sliders. Each slider has
 
 **Assumptions to check against real files:** the axis order and the metadata names (`range_x`, `time_resolution`, …) come from memory of the BrightEyes-MCS/brighteyes-ism conventions, not from the current documentation. `tests/make_test_brighteyes.py` writes a synthetic file in the assumed layout, and `tests/test_brighteyes.py` checks every view against plain numpy.
 
+## Shared datasets and ISM tools
+
+Layers hold only what is on screen. To let a plugin work on a *whole* acquisition, another plugin can **publish** it as a shared dataset. A shared dataset is a lazily read array with axis names, voxel sizes and metadata, and nothing is copied. The BrightEyes-MCS plugin publishes every dataset of each file it opens. When you rename axes or edit pixel sizes in its panel, the shared dataset follows.
+
+`plugins/ism-tools` uses this. Its forms show a dataset picker, listing only the datasets that have the axes it needs:
+
+- **Adaptive pixel reassignment** needs y, x and channel. It shifts each detector element's image onto the brightest element and sums them. You get the APR image, the plain confocal sum, and a table of shifts in pixels and physical units. The shifts come from cross-correlation. With *smooth shifts* (the default) they are fitted as a linear function of the element's position on the detector, weighted by counts, so dim corner elements don't add noise. Repetitions and time bins are summed, and one z plane is used.
+- **Mean arrival time (FLIM)** needs y, x and time. It computes the per-pixel average photon arrival time, summed over detector elements and repetitions, plus a photon-count image. With *subtract peak*, the arrival time of the brightest bin of the overall decay is subtracted, which approximates the lifetime for single-exponential decays with a short instrument response.
+
+Writing a plugin that uses or shares datasets:
+
+```python
+from typing import Annotated
+from webscope import Dataset, Image, command, publish
+
+@command(title="Channel sum")
+def channel_sum(dataset: Annotated[Dataset, {"requires": ["y", "x", "channel"]}], z: int = 0) -> Image:
+    at = {"z": z} if dataset.has("z") else {}
+    over = [a for a in dataset.axes if a not in ("y", "x", "z")]   # everything but y, x (and the fixed z)
+    img = dataset.reduce(over=over, at=at)                         # read in bounded blocks
+    return Image(img, name=f"{dataset.name} · sum", scale=(dataset.step("y"), dataset.step("x")))
+
+# A reader plugin shares an array (h5py, zarr or numpy) like this:
+publish(h5file["data"], name="my file · data", axes=["z", "y", "x", "channel"], steps=[0.5, 0.1, 0.1, 1])
+```
+
+`Dataset` offers `axes`, `shape`, `steps`, `units`, `metadata`, `axis(name)`, `has(*names)`, `step(name)`, `select(**index)` and `reduce(over, at, op)`. The `reduce` method sums, takes the maximum, or averages over named axes. It reads in blocks, so it works on files larger than memory. Shared datasets disappear when the publishing plugin is uninstalled or the page is reloaded (re-open the file to share it again). Plugin panels can list them with `webscope.datasets.list()` and follow changes with `webscope.on('datasets', fn)`.
+
+`tests/test_datasets.py` checks `reduce` against numpy, and checks that pixel reassignment recovers known detector shifts (within 0.04 px) and that arrival times match known lifetimes on a synthetic acquisition.
+
 ## How the code is organised
 
 | File | Role |
@@ -91,7 +121,7 @@ The view is one layer that updates in place as you move sliders. Each slider has
 | `js/python.js`, `js/worker.js` | Pyodide in a Web Worker, loaded only when the first Python plugin needs it |
 | `js/store.js` | IndexedDB key-value store, with an in-memory fallback |
 | `py/webscope.py` | The Python SDK: `@command`, `Image`, `Labels`, `Table` |
-| `plugins/` | The BrightEyes-MCS reader, the intensity histogram panel, and `registry.json` |
+| `plugins/` | The BrightEyes-MCS reader, ISM tools, the intensity histogram panel, and `registry.json` |
 
 ## Writing a plugin
 
@@ -129,6 +159,7 @@ How parameter types become form fields (types marked † are for plugins with th
 | Parameter type | Form field |
 |---|---|
 | `Image` / `Labels` | Layer picker |
+| `Dataset` | Picker of shared datasets. `Annotated[Dataset, {"requires": ["y", "x", "channel"]}]` lists only datasets with those axes |
 | `float` / `int` | Number input. Adding `Annotated[..., {"min", "max", "step"}]` makes it a slider |
 | `bool` | Checkbox |
 | `Literal[...]` | Drop-down list |
@@ -150,7 +181,7 @@ A command can return:
 
 `@command(hidden=True)` registers a command without a form, for plugins whose own panel calls it with `webscope.commands.run(...)`. A plugin may always run its own commands; running other plugins' commands needs the `commands` permission. `Image(..., key="view")` makes repeated runs update the same layer in place instead of adding new ones, which is how slider-driven views work.
 
-`tests/test_plugins.py` tests the SDK (forms, 2D and 3D layers, tables, files, keyed layers) with a small throw-away plugin, and `tests/test_brighteyes.py` tests the BrightEyes-MCS plugin. Both run in desktop Python, without a browser.
+`tests/test_plugins.py` tests the SDK (forms, 2D and 3D layers, tables, files, keyed layers) with a small throw-away plugin, `tests/test_brighteyes.py` tests the BrightEyes-MCS plugin, and `tests/test_datasets.py` tests shared datasets and ISM tools. Both run in desktop Python, without a browser.
 
 **Packages:** C-extension packages work only if Pyodide ships a WebAssembly build of them (numpy, scipy, scikit-image, pandas and others do). Pure-Python packages install from PyPI. PyTorch, Qt and CUDA are not available in the browser.
 

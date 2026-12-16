@@ -40,7 +40,7 @@ async function install({ pluginId, packages = [], files = {}, module }) {
   status(`importing ${module}…`);
   const specs = sdk.load_plugin(pluginId, dir, module);
   status('ready');
-  return JSON.parse(specs);
+  return { specs: JSON.parse(specs), datasets: JSON.parse(sdk.datasets_json()) };
 }
 
 // Files picked in the page are mounted read-only with WORKERFS: Python sees a normal path, and reads
@@ -75,7 +75,7 @@ function run({ command, params, layerArgs, fileArgs = [] }) {
     });
     arrays.destroy();
     status(`ready (last run ${((performance.now() - t0) / 1000).toFixed(2)} s)`);
-    return { value: metas, transfer };
+    return { value: { results: metas, datasets: JSON.parse(sdk.datasets_json()) }, transfer };
   } finally {
     out.destroy();
   }
@@ -83,7 +83,7 @@ function run({ command, params, layerArgs, fileArgs = [] }) {
 
 function unload({ pluginId }) {
   sdk.unload_plugin(pluginId);
-  return true;
+  return { datasets: JSON.parse(sdk.datasets_json()) };
 }
 
 const ops = { boot, install, run, unload };

@@ -23,12 +23,13 @@ import typing
 
 import numpy as np
 
-__version__ = "0.3.0"  # bump when plugins gain new SDK features (File, dict params, hidden commands, keyed layers)
+__version__ = "0.4.0"  # bump when plugins gain new SDK features (0.3: File, dict, hidden, keyed layers; 0.4: datasets)
 
-__all__ = ["command", "Image", "Labels", "Table", "File"]
+__all__ = ["command", "Image", "Labels", "Table", "File", "Dataset", "publish", "unpublish", "datasets"]
 
 _REGISTRY: dict[str, dict] = {}
-_current_plugin: str | None = None
+_current_plugin: str | None = None   # plugin being imported
+_running_plugin: str | None = None   # plugin whose command is running
 
 
 class Image:
@@ -93,6 +94,145 @@ class File:
         return f"File({self.name!r}, {self.size} bytes)"
 
 
+# --------------------------------------------------------------------------- shared datasets
+
+class Dataset:
+    """An n-dimensional dataset that one plugin publishes and others can use, without copying.
+
+    ``array`` is anything with ``shape``, ``dtype`` and numpy-style slicing (an h5py dataset, a zarr
+    array, a numpy array). Reading happens only when you slice or reduce. ``axes`` names every axis,
+    ``steps`` gives the physical size of one step per axis (1.0 when unknown) and ``units`` their units.
+
+        ds = some_dataset
+        ds.axis("channel")                       # -> axis number
+        ds.select(z=3, time=0)                   # numpy array of the remaining axes
+        ds.reduce(over=["time"], at={"z": 3})    # sum over time at z=3, read in bounded blocks
+    """
+
+    def __init__(self, array, name: str, axes, steps=None, units=None, metadata=None, id: str | None = None,
+                 source: str | None = None):
+        self.array = array
+        self.name = name
+        self.axes = [str(a) for a in axes]
+        if len(self.axes) != len(array.shape):
+            raise ValueError(f"{name}: {len(self.axes)} axis names for {len(array.shape)} dimensions")
+        self.steps = [float(s) if s else 1.0 for s in (steps or [1.0] * len(self.axes))]
+        self.units = list(units or [""] * len(self.axes))
+        self.metadata = metadata or {}
+        self.id = id or name
+        self.source = source
+
+    shape = property(lambda self: tuple(self.array.shape))
+    dtype = property(lambda self: self.array.dtype)
+    ndim = property(lambda self: len(self.array.shape))
+
+    def axis(self, name: str) -> int:
+        """Axis number for a name (case-insensitive)."""
+        low = [a.lower() for a in self.axes]
+        if name.lower() not in low:
+            raise KeyError(f"{self.name} has no axis {name!r}; its axes are {self.axes}")
+        return low.index(name.lower())
+
+    def has(self, *names: str) -> bool:
+        low = [a.lower() for a in self.axes]
+        return all(n.lower() in low for n in names)
+
+    def step(self, name: str) -> float:
+        return self.steps[self.axis(name)]
+
+    def select(self, **at) -> np.ndarray:
+        """Read with some axes fixed at an index, e.g. select(z=3, channel=12)."""
+        sel = [slice(None)] * self.ndim
+        for name, i in at.items():
+            sel[self.axis(name)] = int(i)
+        return np.asarray(self.array[tuple(sel)])
+
+    def remaining_axes(self, over=(), at=None) -> list[str]:
+        """Names of the axes left after reduce(over, at)."""
+        drop = {self.axis(n) for n in over} | {self.axis(n) for n in (at or {})}
+        return [a for i, a in enumerate(self.axes) if i not in drop]
+
+    def reduce(self, over=(), at=None, op: str = "sum", block_bytes: int = 64 * 1024 ** 2) -> np.ndarray:
+        """Sum (or "max", "mean") over the named axes, with other named axes fixed at an index.
+
+        The remaining axes keep their order (see remaining_axes). The data is read in blocks of about
+        block_bytes, so this works on datasets much larger than memory. Returns float32 (float64 sums).
+        """
+        at = {self.axis(k): int(v) for k, v in (at or {}).items()}
+        red = sorted({self.axis(n) for n in over})
+        if op not in ("sum", "max", "mean"):
+            raise ValueError(f"op must be sum, max or mean, not {op!r}")
+        if set(red) & set(at):
+            raise ValueError("an axis cannot be both reduced and fixed")
+        sel = [at.get(i, slice(None)) for i in range(self.ndim)]
+        kept = [i for i in range(self.ndim) if i not in at]
+        red_pos = [kept.index(i) for i in red]
+
+        def reduce_block(block):
+            out = block
+            for p in sorted(red_pos, reverse=True):
+                out = out.max(axis=p) if op == "max" else out.sum(axis=p, dtype=np.float64)
+            return out
+
+        item = self.dtype.itemsize
+        total = int(np.prod([self.shape[i] for i in kept], dtype=np.int64)) * item
+        if total <= block_bytes:
+            out = reduce_block(np.asarray(self.array[tuple(sel)]))
+        else:
+            # Block along a kept axis that is not reduced; if every kept axis is reduced, along the largest
+            # reduced axis, combining the partial results.
+            free = [i for i in kept if i not in red and self.shape[i] > 1]
+            it = free[0] if free else max(red, key=lambda i: self.shape[i])
+            n = self.shape[it]
+            step = max(1, int(block_bytes // (total / n)))
+            parts = []
+            for s0 in range(0, n, step):
+                s = list(sel)
+                s[it] = slice(s0, min(s0 + step, n))
+                parts.append(reduce_block(np.asarray(self.array[tuple(s)])))
+            if free:
+                pos = kept.index(it) - sum(1 for p in red_pos if p < kept.index(it))
+                out = np.concatenate(parts, axis=pos)
+            else:
+                out = parts[0]
+                for p in parts[1:]:
+                    out = np.maximum(out, p) if op == "max" else out + p
+        if op == "mean":
+            out = out / float(np.prod([self.shape[i] for i in red])) if red else out
+        return np.asarray(out, dtype=np.float32)
+
+    def describe(self) -> dict:
+        return {"id": self.id, "name": self.name, "axes": self.axes, "shape": list(self.shape), "dtype": str(self.dtype),
+                "steps": self.steps, "units": self.units, "source": self.source}
+
+    def __repr__(self):
+        return f"Dataset({self.name!r}, axes={self.axes}, shape={self.shape})"
+
+
+_DATASETS: dict[str, Dataset] = {}
+
+
+def publish(array, name: str, axes, steps=None, units=None, metadata=None, id: str | None = None) -> Dataset:
+    """Make an array available to every plugin as a Dataset (replaces one with the same id)."""
+    ds = array if isinstance(array, Dataset) else Dataset(array, name, axes, steps, units, metadata, id)
+    ds.source = ds.source or _running_plugin or _current_plugin
+    _DATASETS[ds.id] = ds
+    return ds
+
+
+def unpublish(id: str) -> None:
+    _DATASETS.pop(id, None)
+
+
+def datasets() -> list[Dataset]:
+    return list(_DATASETS.values())
+
+
+def datasets_json() -> str:
+    """Snapshot for the page: lets forms list the datasets and plugin panels react to changes."""
+    return json.dumps([_jsonable(d.describe()) for d in _DATASETS.values()])
+
+
 # --------------------------------------------------------------------------- registration
 
 def _param_spec(p: inspect.Parameter, hint) -> dict:
@@ -105,6 +245,8 @@ def _param_spec(p: inspect.Parameter, hint) -> dict:
                 meta.update(e)
     if hint is File:
         spec["type"] = "file"
+    elif hint is Dataset:
+        spec["type"] = "dataset"
     elif hint is dict or typing.get_origin(hint) is dict:
         spec["type"] = "json"
     elif hint is Labels:
@@ -177,6 +319,8 @@ def load_plugin(plugin_id: str, directory: str, module: str) -> str:
 def unload_plugin(plugin_id: str) -> None:
     for cid in [k for k, v in _REGISTRY.items() if v["plugin"] == plugin_id]:
         del _REGISTRY[cid]
+    for did in [k for k, d in _DATASETS.items() if d.source == plugin_id]:
+        del _DATASETS[did]
 
 
 # --------------------------------------------------------------------------- execution
@@ -254,10 +398,30 @@ def _pack(result, cid):
 
 
 def call(cid: str, params: dict):
-    """Run a command with Python objects as arguments (used by run() and by desktop tests)."""
+    """Run a command with Python objects as arguments (used by run() and by desktop tests).
+
+    Dataset parameters may be given as a published dataset id; they are looked up here.
+    """
+    global _running_plugin
     if cid not in _REGISTRY:
         raise KeyError(f"Unknown command {cid}")
-    return _pack(_REGISTRY[cid]["fn"](**params), cid)
+    entry = _REGISTRY[cid]
+    for p in entry["spec"]["params"]:
+        v = params.get(p["name"])
+        if p["type"] == "dataset" and isinstance(v, str):
+            if v not in _DATASETS:
+                raise KeyError(f"Dataset {v!r} is not open any more; open the file again in its plugin")
+            ds = _DATASETS[v]
+            missing = [a for a in p.get("requires", []) if not ds.has(a)]
+            if missing:
+                raise ValueError(f"{p['label']}: {ds.name} has no {', '.join(missing)} axis (its axes are {ds.axes}); "
+                                 "rename the axes in the plugin that opened it")
+            params[p["name"]] = ds
+    _running_plugin = entry["plugin"]
+    try:
+        return _pack(entry["fn"](**params), cid)
+    finally:
+        _running_plugin = None
 
 
 def run(cid: str, params_json: str, layer_args, file_args=()):

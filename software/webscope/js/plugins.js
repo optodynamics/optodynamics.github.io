@@ -15,6 +15,16 @@ export const PERMISSIONS = {
 const ENGINE = '0.1';
 const installed = new Map();   // id -> record { manifestUrl, manifest, files, html, installedAt }
 const commands = new Map();    // command id -> { spec, pluginId }
+// Datasets published by Python plugins (a snapshot sent by the worker after every call).
+let datasetList = [];
+export const datasetBus = new EventTarget();
+export const listDatasets = () => datasetList;
+function setDatasets(list) {
+  if (!list || JSON.stringify(list) === JSON.stringify(datasetList)) return;
+  datasetList = list;
+  datasetBus.dispatchEvent(new Event('change'));
+  for (const f of frames) f.iframe.contentWindow?.postMessage({ __ws: 'event', name: 'datasets', payload: list }, '*');
+}
 const frames = new Set();      // { record, iframe } for every sandboxed plugin frame
 let onResult = () => {};
 let onChange = () => {};
@@ -120,7 +130,7 @@ export async function uninstall(id, { keepLayout = false } = {}) {
   for (const [cid, c] of commands) if (c.pluginId === id) commands.delete(cid);
   layout.removePanel(`plugin:${id}`, !keepLayout);
   layout.removePanel(`plugin:${id}:ui`, !keepLayout);
-  if (rec.manifest.python && isLoaded()) await py('unload', { pluginId: id }).catch(() => {});
+  if (rec.manifest.python && isLoaded()) await py('unload', { pluginId: id }).then(r => setDatasets(r.datasets)).catch(() => {});
   installed.delete(id);
   await save();
   onChange();
@@ -165,7 +175,8 @@ async function activatePython(record) {
         throw new Error(`${m.name} needs Webscope's Python SDK ${need} but this page loaded ${have}. ` +
           'The browser is probably using a cached copy of the app: reload with Ctrl+Shift+R (Cmd+Shift+R on a Mac) and install again.');
     }
-    const specs = await py('install', { pluginId: m.id, packages: m.python.packages || [], files: record.files, module: m.python.module });
+    const { specs, datasets } = await py('install', { pluginId: m.id, packages: m.python.packages || [], files: record.files, module: m.python.module });
+    setDatasets(datasets);
     panel.body.replaceChildren();
     for (const spec of specs) commands.set(spec.id, { spec, pluginId: m.id });
     const visible = specs.filter(s => !s.hidden);
@@ -225,6 +236,21 @@ async function buildForm(spec, pluginId) {
       input.innerHTML = p.choices.map(c => `<option>${esc(c)}</option>`).join('');
       if (init != null) input.value = init;
       getters[p.name] = () => input.value;
+    } else if (p.type === 'dataset') {
+      input = document.createElement('select');
+      input.className = 'input';
+      const fill = () => {
+        const prev = input.value;
+        const need = (p.requires || []).map(a => a.toLowerCase());
+        const ok = datasetList.filter(d => need.every(a => d.axes.map(x => x.toLowerCase()).includes(a)));
+        input.innerHTML = ok.length
+          ? ok.map(d => `<option value="${esc(d.id)}">${esc(d.name)} [${esc(d.axes.join(', '))}]</option>`).join('')
+          : `<option value="">No open dataset${need.length ? ' with ' + esc(need.join(', ')) + ' axes' : ''}: open one in BrightEyes-MCS</option>`;
+        if (ok.some(d => d.id === prev)) input.value = prev;
+      };
+      fill();
+      datasetBus.addEventListener('change', fill);
+      getters[p.name] = () => ({ dataset: input.value });
     } else if (p.type === 'file') {
       input = document.createElement('input');
       input.type = 'file';
@@ -307,13 +333,18 @@ export async function runCommand(cid, params, ownerId, { quiet = false } = {}) {
       if (!layer) throw new Error(`Choose a ${p.type} layer for "${p.label}"`);
       layerArgs.push([p.name, layer.kind, layer.name, layer.depth > 1 ? [layer.depth, layer.height, layer.width] : [layer.height, layer.width], layer.data.slice(), layer.scale]);
       inputs.push(layer);
+    } else if (p.type === 'dataset') {
+      const id = typeof v === 'string' ? v : v?.dataset;
+      if (!id) throw new Error(`"${p.label}": no dataset is open. Open a file in a plugin that publishes datasets (for example BrightEyes-MCS).`);
+      plain[p.name] = id;
     } else if (p.type === 'file') {
       if (!(v instanceof Blob)) throw new Error(`Choose a file for "${p.label}"`);
       fileArgs.push([p.name, v]);
     } else if (v !== undefined) plain[p.name] = v;
   }
   const t0 = performance.now();
-  const results = await py('run', { command: cid, params: plain, layerArgs, fileArgs });
+  const { results, datasets } = await py('run', { command: cid, params: plain, layerArgs, fileArgs });
+  setDatasets(datasets);
   const secs = ((performance.now() - t0) / 1000).toFixed(2);
   for (const r of results) {
     if (r.kind === 'image' || r.kind === 'labels') {
@@ -360,6 +391,7 @@ const BRIDGE = `(() => {
     commands: { list: () => call('commands.list'), run: (id, params) => call('commands.run', id, params) },
     status: text => call('status', text),
     playback: { started: () => call('playback.start') },
+    datasets: { list: () => call('datasets.list') },
     on: (name, fn) => { (handlers[name] = handlers[name] || []).push(fn); },
   };
   new ResizeObserver(() => parent.postMessage({ __ws: 'resize', h: document.documentElement.scrollHeight }, '*')).observe(document.documentElement);
@@ -410,6 +442,7 @@ async function handleCall(record, method, args) {
       if (!c || c.pluginId !== record.manifest.id) need(record, 'commands');
       return runCommand(args[0], args[1] || {}, record.manifest.id, { quiet: true });
     }
+    case 'datasets.list': return datasetList;
     case 'playback.start': onPlayback(record.manifest.id); broadcastPlayback(record.manifest.id); return true;
     case 'status': document.getElementById('st-msg').textContent = `${record.manifest.name}: ${String(args[0]).slice(0, 120)}`; return true;
     default: throw new Error(`Unknown method ${method}`);

@@ -1,8 +1,8 @@
 {
   "id": "brighteyes-mcs",
   "name": "BrightEyes-MCS files",
-  "version": "0.2.5",
-  "description": "Opens HDF5 files from BrightEyes-MCS (image scanning microscopy) and shows any 2D section or 3D volume of the high-dimensional data, with sliders, sums or projections over the other axes, and the SPAD fingerprint.",
+  "version": "0.3.0",
+  "description": "Opens HDF5 files from BrightEyes-MCS (image scanning microscopy) and shows any 2D section or 3D volume of the high-dimensional data, with sliders, sums or projections over the other axes, and the SPAD fingerprint. Every dataset of an opened file is shared with other plugins (for example ISM tools).",
   "author": "Webscope examples",
   "engine": "0.1",
   "python": {
@@ -13,7 +13,7 @@
       "brighteyes_mcs.py"
     ],
     "module": "brighteyes_mcs",
-    "sdk": "0.3.0"
+    "sdk": "0.4.0"
   },
   "ui": {
     "html": "panel.html",
