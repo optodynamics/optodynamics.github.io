@@ -22,7 +22,7 @@ author_profile: true
     <div class="grid__item">
       <article class="archive__item" itemscope itemtype="https://schema.org/CreativeWork">
         <div class="archive__item-teaser">
-          <img style="object-fit: contain;" src="https://optodynamics.github.io/images/fcs/fcs_sketch.png" alt="">
+          <img style="object-fit: contain;" src="https://optodynamics.github.io/images/screenshot_webscope.png" alt="">
         </div>
         <h2 class="archive__item-title" itemprop="headline" style="text-align: center;">
           <a href="https://optodynamics.github.io/software/webscope/">WebScope</a>
